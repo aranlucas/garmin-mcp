@@ -1,0 +1,28 @@
+{
+  "ignore": {
+    "overrides": [
+      // These pages render through hono/jsx, which accepts native HTML attributes.
+      {
+        "files": ["src/pages/home.tsx", "src/pages/layout.tsx", "src/pages/privacy.tsx"],
+        "rules": ["react-doctor/no-unknown-property"],
+      },
+      // The server-rendered label targets the readonly endpoint input via for/id.
+      {
+        "files": ["src/pages/home.tsx"],
+        "rules": [
+          "react-doctor/label-has-associated-control",
+          "react-doctor/control-has-associated-label",
+          "react-doctor/no-uncontrolled-input",
+        ],
+      },
+      // Generated auth handlers check the headers/query mutated by preceding handlers.
+      {
+        "files": [
+          "src/garmin-api/training/client/utils.gen.ts",
+          "src/garmin-api/user/client/utils.gen.ts",
+        ],
+        "rules": ["react-doctor/async-await-in-loop"],
+      },
+    ],
+  },
+}

@@ -1,82 +1,16 @@
 /** @jsxImportSource react */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { z } from "zod";
+import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
+import {
+  activityData,
+  activityTitle,
+  type ActivityData,
+  type FitRecord,
+  type Lap,
+  type StrengthSet,
+} from "./activity-data";
 import { LineChart, Stat, type Point } from "./chart";
 import { clock, count, DASH, kilometers, pace, words, type Measure } from "./format";
 import { readResult, Status, type ViewProps } from "./host";
-
-const num = z.number().finite();
-const opt = num.nullish().catch(null);
-const text = z.string().nullish().catch(null);
-
-const fitRecord = z.looseObject({
-  timestamp: opt,
-  positionLat: opt,
-  positionLong: opt,
-  heartRate: opt,
-  speed: opt,
-  enhancedSpeed: opt,
-  altitude: opt,
-  enhancedAltitude: opt,
-  distance: opt,
-});
-
-const lap = z.looseObject({
-  totalDistance: opt,
-  totalTimerTime: opt,
-  avgHeartRate: opt,
-  maxHeartRate: opt,
-  avgSpeed: opt,
-  enhancedAvgSpeed: opt,
-  totalAscent: opt,
-  totalCalories: opt,
-});
-
-const strengthSet = z.looseObject({
-  index: num,
-  setType: z.string().nullable().catch(null),
-  durationSeconds: num.nullable().catch(null),
-  repetitions: num.nullable().catch(null),
-  weightKg: num.nullable().catch(null),
-  exercises: z
-    .array(z.looseObject({ name: z.string().nullable(), category: z.string().nullable() }))
-    .catch([]),
-});
-
-const list = <T extends z.ZodType>(item: T) => z.array(item).nullish().catch(null);
-
-const fit = z.looseObject({
-  availability: text,
-  messages: z
-    .looseObject({ recordMesgs: list(fitRecord), lapMesgs: list(lap), sessionMesgs: list(lap) })
-    .nullish()
-    .catch(null),
-  sets: list(strengthSet),
-});
-
-const summary = z.looseObject({
-  activityName: text,
-  activityType: text,
-  deviceName: text,
-  durationInSeconds: opt,
-  distanceInMeters: opt,
-  averageHeartRateInBeatsPerMinute: opt,
-  maxHeartRateInBeatsPerMinute: opt,
-  averageSpeedInMetersPerSecond: opt,
-  activeKilocalories: opt,
-  totalElevationGainInMeters: opt,
-  startTimeInSeconds: opt,
-});
-
-export const activityData = z
-  .looseObject({
-    activityId: z.string(),
-    summary: summary.nullable().catch(null),
-    fit: fit.nullable().catch(null),
-  })
-  .nullable();
-
-export type ActivityData = NonNullable<z.infer<typeof activityData>>;
 
 type Sample = {
   t: number;
@@ -88,7 +22,7 @@ type Sample = {
   distance: Measure;
 };
 
-type Run = { bin: number; d: string };
+type Run = { startSample: number; bin: number; d: string };
 
 type SampleProps = { data: Sample[]; index: number | null };
 
@@ -120,7 +54,7 @@ const HEART_RATE_BINS = [
   "var(--seq-5)",
 ];
 
-function samples(records: z.infer<typeof fitRecord>[]): Sample[] {
+function samples(records: FitRecord[]): Sample[] {
   const timed = records.filter((r) => present(r.timestamp));
   const stride = Math.max(1, Math.ceil(timed.length / MAX_SAMPLES));
   const start = timed[0]?.timestamp ?? 0;
@@ -212,6 +146,7 @@ function project(data: Sample[]) {
       last.d += `L${p.x.toFixed(1)},${p.y.toFixed(1)}`;
     } else {
       runs.push({
+        startSample: previous.index,
         bin: p.bin,
         d: `M${previous.x.toFixed(1)},${previous.y.toFixed(1)}L${p.x.toFixed(1)},${p.y.toFixed(1)}`,
       });
@@ -249,9 +184,9 @@ function RouteMap({ data, index, children }: RouteProps) {
           role="img"
           aria-label="GPS route of this activity"
         >
-          {route.runs.map((run, i) => (
+          {route.runs.map((run) => (
             <path
-              key={i}
+              key={run.startSample}
               d={run.d}
               fill="none"
               stroke={HEART_RATE_BINS[run.bin]}
@@ -305,26 +240,28 @@ function RouteMap({ data, index, children }: RouteProps) {
 }
 
 function Replay({ data, index, onIndex }: ReplayProps) {
-  const [playing, setPlaying] = useState(false);
+  const [startIndex, setStartIndex] = useState<number | null>(null);
+  const advance = useEffectEvent(onIndex);
+  const playing = startIndex !== null;
   const last = data.length - 1;
 
   useEffect(() => {
-    if (!playing) {
+    if (startIndex === null) {
       return;
     }
 
     let frame = 0;
     let previous = performance.now();
-    let position = index === null || index >= last ? 0 : index;
+    let position = startIndex >= last ? 0 : startIndex;
 
     const tick = (now: number) => {
       // The whole activity replays in about twelve seconds.
       position = Math.min(last, position + ((now - previous) / 12_000) * last);
       previous = now;
-      onIndex(Math.round(position));
+      advance(Math.round(position));
 
       if (position >= last) {
-        setPlaying(false);
+        setStartIndex(null);
 
         return;
       }
@@ -335,15 +272,18 @@ function Replay({ data, index, onIndex }: ReplayProps) {
     frame = requestAnimationFrame(tick);
 
     return () => cancelAnimationFrame(frame);
-    // Restart only when play toggles; the loop owns the index while playing.
-  }, [playing]);
+  }, [startIndex, last]);
 
   const sample = data[index ?? 0];
 
   return (
     <div className="section">
       <div className="replay">
-        <button type="button" className="button primary" onClick={() => setPlaying(!playing)}>
+        <button
+          type="button"
+          className="button primary"
+          onClick={() => setStartIndex(playing ? null : (index ?? 0))}
+        >
           {playing ? "Pause" : "▶ Replay"}
         </button>
         <input
@@ -353,7 +293,7 @@ function Replay({ data, index, onIndex }: ReplayProps) {
           value={index ?? 0}
           aria-label="Replay position"
           onChange={(event) => {
-            setPlaying(false);
+            setStartIndex(null);
             onIndex(Number(event.currentTarget.value));
           }}
         />
@@ -382,34 +322,112 @@ function Replay({ data, index, onIndex }: ReplayProps) {
   );
 }
 
-export function ActivityPanel({ data }: PanelProps) {
-  const [index, setIndex] = useState<number | null>(null);
-  const records = useMemo(() => samples(data.fit?.messages?.recordMesgs ?? []), [data]);
+type LapTableProps = { laps: Lap[] };
+
+function LapTable({ laps }: LapTableProps) {
+  const fastestLap = Math.max(1e-9, ...laps.map((l) => l.enhancedAvgSpeed ?? l.avgSpeed ?? 0));
+
+  return (
+    <section className="card section">
+      <h2>Laps</h2>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Lap</th>
+              <th className="num">Distance</th>
+              <th className="num">Time</th>
+              <th className="num">Pace</th>
+              <th className="num">Avg HR</th>
+              <th>
+                <span className="visually-hidden">Relative speed</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {laps.map((l) => (
+              <tr key={l.messageIndex ?? `lap-${l.number}`}>
+                <td>{l.number}</td>
+                <td className="num">{kilometers(l.totalDistance)}</td>
+                <td className="num">{clock(l.totalTimerTime)}</td>
+                <td className="num">{pace(l.enhancedAvgSpeed ?? l.avgSpeed)}</td>
+                <td className="num">{count(l.avgHeartRate)}</td>
+                <td className="bar-cell" aria-hidden="true">
+                  <span
+                    className="bar"
+                    style={{
+                      width: `${Math.round(((l.enhancedAvgSpeed ?? l.avgSpeed ?? 0) / fastestLap) * 100)}%`,
+                    }}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+type StrengthSetsProps = { sets: StrengthSet[] };
+
+function StrengthSets({ sets }: StrengthSetsProps) {
+  return (
+    <section className="card section">
+      <h2>Strength sets</h2>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Set</th>
+              <th>Exercise</th>
+              <th className="num">Reps</th>
+              <th className="num">Weight</th>
+              <th className="num">Time</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sets
+              .filter((set) => set.setType !== "rest")
+              .map((set) => (
+                <tr key={set.index}>
+                  <td>{set.index + 1}</td>
+                  <td>
+                    {words(set.exercises[0]?.name ?? set.exercises[0]?.category ?? "Unknown")}
+                  </td>
+                  <td className="num">{set.repetitions ?? DASH}</td>
+                  <td className="num">
+                    {set.weightKg === null ? DASH : `${count(set.weightKg, 1)} kg`}
+                  </td>
+                  <td className="num">{clock(set.durationSeconds)}</td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function activityStats(data: ActivityData) {
   const session = data.fit?.messages?.sessionMesgs?.[0];
-  const laps = data.fit?.messages?.lapMesgs ?? [];
-  const sets = data.fit?.sets ?? [];
   const s = data.summary;
   const distance = s?.distanceInMeters ?? session?.totalDistance;
   const duration = s?.durationInSeconds ?? session?.totalTimerTime;
   const speed = s?.averageSpeedInMetersPerSecond ?? session?.enhancedAvgSpeed ?? session?.avgSpeed;
-  const heartRate = series(records, (r) => r.hr);
-  const elevation = series(records, (r) => r.altitude);
-  const speeds = series(records, (r) => (present(r.speed) ? r.speed * 3.6 : null));
-  const domain: Domain = [0, records.at(-1)?.t ?? 1];
-  const fastestLap = Math.max(1e-9, ...laps.map((l) => l.enhancedAvgSpeed ?? l.avgSpeed ?? 0));
-
-  const chartProps = {
-    formatX: clock,
-    xDomain: domain,
-    xSeconds: true,
-    active: index,
-    onActive: setIndex,
-  };
-
   const avgHeartRate = s?.averageHeartRateInBeatsPerMinute ?? session?.avgHeartRate;
   const maxHeartRate = s?.maxHeartRateInBeatsPerMinute ?? session?.maxHeartRate;
   const ascent = s?.totalElevationGainInMeters ?? session?.totalAscent;
   const avgSpeed = present(speed) ? speed * 3.6 : null;
+  const calories = s?.activeKilocalories ?? session?.totalCalories;
+
+  return { distance, duration, speed, avgHeartRate, maxHeartRate, ascent, avgSpeed, calories };
+}
+
+type ActivitySummaryProps = { stats: ReturnType<typeof activityStats> };
+
+function ActivitySummary({ stats }: ActivitySummaryProps) {
+  const { distance, duration, speed, avgHeartRate, maxHeartRate, ascent, calories } = stats;
 
   return (
     <>
@@ -441,12 +459,34 @@ export function ActivityPanel({ data }: PanelProps) {
           note={`max ${count(maxHeartRate)} bpm`}
         />
         <Stat label="Elevation gain" value={count(ascent)} unit="m" />
-        <Stat
-          label="Calories"
-          value={count(s?.activeKilocalories ?? session?.totalCalories)}
-          unit="kcal"
-        />
+        <Stat label="Calories" value={count(calories)} unit="kcal" />
       </div>
+    </>
+  );
+}
+
+export function ActivityPanel({ data }: PanelProps) {
+  const [index, setIndex] = useState<number | null>(null);
+  const records = useMemo(() => samples(data.fit?.messages?.recordMesgs ?? []), [data]);
+  const laps = data.fit?.messages?.lapMesgs ?? [];
+  const sets = data.fit?.sets ?? [];
+  const stats = activityStats(data);
+  const heartRate = series(records, (r) => r.hr);
+  const elevation = series(records, (r) => r.altitude);
+  const speeds = series(records, (r) => (present(r.speed) ? r.speed * 3.6 : null));
+  const domain: Domain = [0, records.at(-1)?.t ?? 1];
+
+  const chartProps = {
+    formatX: clock,
+    xDomain: domain,
+    xSeconds: true,
+    active: index,
+    onActive: setIndex,
+  };
+
+  return (
+    <>
+      <ActivitySummary stats={stats} />
 
       {records.length > 1 && (
         <>
@@ -456,8 +496,8 @@ export function ActivityPanel({ data }: PanelProps) {
           <LineChart
             label="Heart rate (bpm)"
             summary={
-              present(avgHeartRate)
-                ? `avg ${count(avgHeartRate)} · max ${count(maxHeartRate)}`
+              present(stats.avgHeartRate)
+                ? `avg ${count(stats.avgHeartRate)} · max ${count(stats.maxHeartRate)}`
                 : undefined
             }
             points={heartRate}
@@ -468,14 +508,14 @@ export function ActivityPanel({ data }: PanelProps) {
           />
           <LineChart
             label="Speed (km/h)"
-            summary={present(avgSpeed) ? `avg ${count(avgSpeed, 1)}` : undefined}
+            summary={present(stats.avgSpeed) ? `avg ${count(stats.avgSpeed, 1)}` : undefined}
             points={speeds}
             formatY={(v) => count(v, 1)}
             {...chartProps}
           />
           <LineChart
             label="Elevation (m)"
-            summary={present(ascent) ? `+${count(ascent)} m` : undefined}
+            summary={present(stats.ascent) ? `+${count(stats.ascent)} m` : undefined}
             points={elevation}
             formatY={(v) => count(v)}
             color="var(--series-3)"
@@ -493,90 +533,9 @@ export function ActivityPanel({ data }: PanelProps) {
         </p>
       )}
 
-      {laps.length > 1 && (
-        <section className="card section">
-          <h2>Laps</h2>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Lap</th>
-                  <th className="num">Distance</th>
-                  <th className="num">Time</th>
-                  <th className="num">Pace</th>
-                  <th className="num">Avg HR</th>
-                  <th>
-                    <span className="visually-hidden">Relative speed</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {laps.map((l, i) => (
-                  <tr key={i}>
-                    <td>{i + 1}</td>
-                    <td className="num">{kilometers(l.totalDistance)}</td>
-                    <td className="num">{clock(l.totalTimerTime)}</td>
-                    <td className="num">{pace(l.enhancedAvgSpeed ?? l.avgSpeed)}</td>
-                    <td className="num">{count(l.avgHeartRate)}</td>
-                    <td className="bar-cell" aria-hidden="true">
-                      <span
-                        className="bar"
-                        style={{
-                          width: `${Math.round(((l.enhancedAvgSpeed ?? l.avgSpeed ?? 0) / fastestLap) * 100)}%`,
-                        }}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      {sets.length > 0 && (
-        <section className="card section">
-          <h2>Strength sets</h2>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Set</th>
-                  <th>Exercise</th>
-                  <th className="num">Reps</th>
-                  <th className="num">Weight</th>
-                  <th className="num">Time</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sets
-                  .filter((set) => set.setType !== "rest")
-                  .map((set) => (
-                    <tr key={set.index}>
-                      <td>{set.index + 1}</td>
-                      <td>
-                        {words(set.exercises[0]?.name ?? set.exercises[0]?.category ?? "Unknown")}
-                      </td>
-                      <td className="num">{set.repetitions ?? DASH}</td>
-                      <td className="num">
-                        {set.weightKg === null ? DASH : `${count(set.weightKg, 1)} kg`}
-                      </td>
-                      <td className="num">{clock(set.durationSeconds)}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+      {laps.length > 1 && <LapTable laps={laps} />}
+      {sets.length > 0 && <StrengthSets sets={sets} />}
     </>
-  );
-}
-
-export function activityTitle(data: ActivityData): string {
-  return (
-    data.summary?.activityName ??
-    (data.summary?.activityType ? words(data.summary.activityType) : `Activity ${data.activityId}`)
   );
 }
 

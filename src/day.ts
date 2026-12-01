@@ -41,12 +41,14 @@ export async function getGarminDay(
 ) {
   const revoked = await store.isRevoked();
 
+  const granted = new Set(permissions);
+
   const sections = await Promise.all(
     summaryType.options.map(async (type) => {
       const activity = isActivityType(type);
       const permission = summaryPermission(type);
 
-      if (revoked || !permissions.includes(permission)) {
+      if (revoked || !granted.has(permission)) {
         return [
           type,
           { availability: "permission_denied", records: [], hasMore: false, nextOffset: null },

@@ -254,8 +254,10 @@ export async function deliverActivityBackfill(
 
   let delivered = 0;
 
+  // A failed batch must stop delivery before another request starts.
+  /* oxlint-disable no-await-in-loop */
   for (let offset = 0; offset < activities.length; offset += 100) {
-    // oxlint-disable-next-line no-await-in-loop -- Stop on a failed batch; stable summary IDs allow safe replay.
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop
     const response = await request(
       `${DELIVERY_BASE}/garmin/push/${checked.data.pushToken}`,
       {
@@ -266,10 +268,11 @@ export async function deliverActivityBackfill(
       fetcher,
     );
 
-    // oxlint-disable-next-line no-await-in-loop -- Discard the response before sending the next batch.
     await discard(response);
     delivered += Math.min(100, activities.length - offset);
   }
+
+  /* oxlint-enable no-await-in-loop */
 
   return { delivered };
 }

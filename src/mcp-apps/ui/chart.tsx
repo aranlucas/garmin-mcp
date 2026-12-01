@@ -25,7 +25,7 @@ type LineChartProps = {
 const HEIGHT = 150;
 const PAD = { top: 10, right: 10, bottom: 22, left: 40 };
 
-export function niceTicks(min: number, max: number, count = 3): number[] {
+function niceTicks(min: number, max: number, count = 3): number[] {
   const span = max - min || 1;
   const step = 10 ** Math.floor(Math.log10(span / count));
   const nice = [1, 2, 5, 10].map((m) => m * step).find((s) => span / s <= count) ?? step * 10;
@@ -41,7 +41,7 @@ export function niceTicks(min: number, max: number, count = 3): number[] {
 const SECOND_STEPS = [60, 300, 600, 900, 1800, 3600, 7200, 10_800, 21_600, 43_200];
 
 /** Ticks for a seconds axis: whole minutes or hours, at most five. */
-export function secondTicks(min: number, max: number): number[] {
+function secondTicks(min: number, max: number): number[] {
   const step = SECOND_STEPS.find((s) => (max - min) / s <= 4) ?? 86_400;
   const ticks: number[] = [];
 
@@ -97,6 +97,31 @@ function nearest(points: Point[], x: number): number {
   return before && x - before.x < (points[low]?.x ?? x) - x ? low - 1 : low;
 }
 
+function chartGeometry(points: Point[], width: number, xDomain: LineChartProps["xDomain"]) {
+  let yMin = Infinity;
+  let yMax = -Infinity;
+
+  for (const p of points) {
+    yMin = Math.min(yMin, p.y);
+    yMax = Math.max(yMax, p.y);
+  }
+
+  const [x0, x1] = xDomain ?? [points[0]?.x ?? 0, points.at(-1)?.x ?? 1];
+  const yTicks = niceTicks(yMin, yMax);
+  const y0 = Math.min(yMin, yTicks[0] ?? yMin);
+  const y1 = Math.max(yMax, yTicks.at(-1) ?? yMax);
+  const plotWidth = width - PAD.left - PAD.right;
+  const baseline = HEIGHT - PAD.bottom;
+  const sx = (x: number) => PAD.left + ((x - x0) / (x1 - x0 || 1)) * plotWidth;
+  const sy = (y: number) => baseline - ((y - y0) / (y1 - y0 || 1)) * (baseline - PAD.top);
+
+  const line = points
+    .map((p, i) => `${i ? "L" : "M"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`)
+    .join("");
+
+  return { yMin, yMax, yTicks, x0, x1, plotWidth, baseline, sx, sy, line };
+}
+
 export function LineChart(props: LineChartProps) {
   const { points, formatX, formatY, color = "var(--series-1)" } = props;
   const [hover, setHover] = useState<number | null>(null);
@@ -108,26 +133,11 @@ export function LineChart(props: LineChartProps) {
     return null;
   }
 
-  let yMin = Infinity;
-  let yMax = -Infinity;
-
-  for (const p of points) {
-    yMin = Math.min(yMin, p.y);
-    yMax = Math.max(yMax, p.y);
-  }
-
-  const [x0, x1] = props.xDomain ?? [points[0]?.x ?? 0, points.at(-1)?.x ?? 1];
-  const yTicks = niceTicks(yMin, yMax);
-  const y0 = Math.min(yMin, yTicks[0] ?? yMin);
-  const y1 = Math.max(yMax, yTicks.at(-1) ?? yMax);
-  const plotWidth = WIDTH - PAD.left - PAD.right;
-  const baseline = HEIGHT - PAD.bottom;
-  const sx = (x: number) => PAD.left + ((x - x0) / (x1 - x0 || 1)) * plotWidth;
-  const sy = (y: number) => baseline - ((y - y0) / (y1 - y0 || 1)) * (baseline - PAD.top);
-
-  const line = points
-    .map((p, i) => `${i ? "L" : "M"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`)
-    .join("");
+  const { yMin, yMax, yTicks, x0, x1, plotWidth, baseline, sx, sy, line } = chartGeometry(
+    points,
+    WIDTH,
+    props.xDomain,
+  );
 
   const shown = props.active ?? hover;
   const point = shown === null ? undefined : points[shown];

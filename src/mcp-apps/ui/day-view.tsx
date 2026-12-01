@@ -3,7 +3,16 @@ import { useRef, useState } from "react";
 import { z } from "zod";
 import { activityData, ActivityPanel, activityTitle, type ActivityData } from "./activity-view";
 import { GoalRings, LineChart, SegmentedBar, Stat, type Badge, type Point } from "./chart";
-import { count, hoursMinutes, longDate, shiftDate, timeOfDay, words, type Measure } from "./format";
+import {
+  count,
+  hoursMinutes,
+  longDate,
+  today,
+  shiftDate,
+  timeOfDay,
+  words,
+  type Measure,
+} from "./format";
 import {
   callTool,
   readResult,
@@ -64,7 +73,7 @@ const dayRecord = z.looseObject({
 
 const daySection = z.looseObject({ availability: z.string(), records: z.array(dayRecord) });
 
-export const dayData = z.looseObject({
+const dayData = z.looseObject({
   date: z.string(),
   sections: z.record(z.string(), daySection),
 });
@@ -155,13 +164,108 @@ function stressBadge(level: number | null): Badge | undefined {
 
 const goodSleep = new Set(["EXCELLENT", "GOOD"]);
 
-function today(timeZone: string | undefined): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+type SleepSummaryProps = { night: z.infer<typeof sleep> };
+
+function SleepSummary({ night }: SleepSummaryProps) {
+  const score = night.overallSleepScore;
+
+  return (
+    <section className="card section" aria-label="Sleep">
+      <div className="section-head">
+        <h2>Sleep</h2>
+        {present(score?.value) && (
+          <span
+            className={`badge ${score.qualifierKey && goodSleep.has(score.qualifierKey) ? "good" : "neutral"}`}
+          >
+            Score {count(score.value)}
+            {score.qualifierKey ? ` · ${words(score.qualifierKey)}` : ""}
+          </span>
+        )}
+      </div>
+      <div className="sleep-headline">
+        <span className="display">{hoursMinutes(night.durationInSeconds)}</span>
+        <span className="muted">asleep</span>
+      </div>
+      <SegmentedBar
+        label="Sleep stages"
+        format={hoursMinutes}
+        parts={[
+          {
+            label: "Deep",
+            value: night.deepSleepDurationInSeconds ?? 0,
+            color: "var(--seq-5)",
+          },
+          {
+            label: "Light",
+            value: night.lightSleepDurationInSeconds ?? 0,
+            color: "var(--seq-2)",
+          },
+          { label: "REM", value: night.remSleepInSeconds ?? 0, color: "var(--series-3)" },
+          {
+            label: "Awake",
+            value: night.awakeDurationInSeconds ?? 0,
+            color: "var(--series-4)",
+          },
+        ]}
+      />
+    </section>
+  );
+}
+
+function DaySections({ data, onOpen }: PanelProps) {
+  const activities = (data.sections.activities?.records ?? []).flatMap((r) =>
+    r.activityId ? [r.activityId] : [],
+  );
+
+  const denied = Object.entries(data.sections).filter(
+    ([, s]) => s.availability === "permission_denied",
+  );
+
+  const missing = Object.entries(data.sections).flatMap(([type, s]) => {
+    const label = labels.get(type);
+
+    return s.availability === "not_received" && label ? [label] : [];
+  });
+
+  return (
+    <>
+      {activities.length > 0 && (
+        <section className="card section">
+          <h2>Activities</h2>
+          <ul className="rows">
+            {activities.map((id) => (
+              <li key={id}>
+                <button
+                  type="button"
+                  className="row-button"
+                  aria-label={`Open activity ${id} →`}
+                  onClick={() => onOpen(id)}
+                >
+                  <span>Activity {id}</span>
+                  <span className="chevron" aria-hidden="true">
+                    →
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {(missing.length > 0 || denied.length > 0) && (
+        <section className="section">
+          {missing.length > 0 && (
+            <p className="muted">Not received for this day: {missing.join(", ")}.</p>
+          )}
+          {denied.length > 0 && (
+            <p className="muted">
+              Some categories are hidden because Garmin sharing permission is off.
+            </p>
+          )}
+        </section>
+      )}
+    </>
+  );
 }
 
 function DayPanel({ data, onOpen }: PanelProps) {
@@ -180,26 +284,10 @@ function DayPanel({ data, onOpen }: PanelProps) {
   const heartRate = clockSeries(d, d?.timeOffsetHeartRateSamples);
   const bodyBattery = clockSeries(battery, battery?.timeOffsetBodyBatteryValues);
 
-  const activities = (data.sections.activities?.records ?? []).flatMap((r) =>
-    r.activityId ? [r.activityId] : [],
-  );
-
-  const denied = Object.entries(data.sections).filter(
-    ([, s]) => s.availability === "permission_denied",
-  );
-
-  const missing = Object.entries(data.sections).flatMap(([type, s]) => {
-    const label = labels.get(type);
-
-    return s.availability === "not_received" && label ? [label] : [];
-  });
-
   const day: Domain = [0, 86_400];
 
   const stressLevel =
     present(d?.averageStressLevel) && d.averageStressLevel >= 0 ? d.averageStressLevel : null;
-
-  const score = night?.overallSleepScore;
 
   const heartRange = d
     ? `${count(d.minHeartRateInBeatsPerMinute)}–${count(d.maxHeartRateInBeatsPerMinute)} bpm`
@@ -297,83 +385,9 @@ function DayPanel({ data, onOpen }: PanelProps) {
         area
       />
 
-      {night && (
-        <section className="card section" aria-label="Sleep">
-          <div className="section-head">
-            <h2>Sleep</h2>
-            {present(score?.value) && (
-              <span
-                className={`badge ${score.qualifierKey && goodSleep.has(score.qualifierKey) ? "good" : "neutral"}`}
-              >
-                Score {count(score.value)}
-                {score.qualifierKey ? ` · ${words(score.qualifierKey)}` : ""}
-              </span>
-            )}
-          </div>
-          <div className="sleep-headline">
-            <span className="display">{hoursMinutes(night.durationInSeconds)}</span>
-            <span className="muted">asleep</span>
-          </div>
-          <SegmentedBar
-            label="Sleep stages"
-            format={hoursMinutes}
-            parts={[
-              {
-                label: "Deep",
-                value: night.deepSleepDurationInSeconds ?? 0,
-                color: "var(--seq-5)",
-              },
-              {
-                label: "Light",
-                value: night.lightSleepDurationInSeconds ?? 0,
-                color: "var(--seq-2)",
-              },
-              { label: "REM", value: night.remSleepInSeconds ?? 0, color: "var(--series-3)" },
-              {
-                label: "Awake",
-                value: night.awakeDurationInSeconds ?? 0,
-                color: "var(--series-4)",
-              },
-            ]}
-          />
-        </section>
-      )}
+      {night && <SleepSummary night={night} />}
 
-      {activities.length > 0 && (
-        <section className="card section">
-          <h2>Activities</h2>
-          <ul className="rows">
-            {activities.map((id) => (
-              <li key={id}>
-                <button
-                  type="button"
-                  className="row-button"
-                  aria-label={`Open activity ${id} →`}
-                  onClick={() => onOpen(id)}
-                >
-                  <span>Activity {id}</span>
-                  <span className="chevron" aria-hidden="true">
-                    →
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {(missing.length > 0 || denied.length > 0) && (
-        <section className="section">
-          {missing.length > 0 && (
-            <p className="muted">Not received for this day: {missing.join(", ")}.</p>
-          )}
-          {denied.length > 0 && (
-            <p className="muted">
-              Some categories are hidden because Garmin sharing permission is off.
-            </p>
-          )}
-        </section>
-      )}
+      <DaySections data={data} onOpen={onOpen} />
     </>
   );
 }
@@ -381,6 +395,30 @@ function DayPanel({ data, onOpen }: PanelProps) {
 type Screen =
   | { kind: "day"; date?: string; loaded: Loaded<DayData> }
   | { kind: "activity"; day: Loaded<DayData>; loaded: Loaded<ActivityData | null> };
+
+type ActivityDetailProps = { loaded: Loaded<ActivityData | null>; onBack: () => void };
+
+function ActivityDetail({ loaded, onBack }: ActivityDetailProps) {
+  return (
+    <>
+      <header className="header">
+        <button type="button" className="button" onClick={onBack}>
+          ← Back to day
+        </button>
+        <h1>{loaded.state === "ready" && loaded.data ? activityTitle(loaded.data) : "Activity"}</h1>
+      </header>
+      {loaded.state === "ready" ? (
+        loaded.data ? (
+          <ActivityPanel data={loaded.data} />
+        ) : (
+          <p className="muted">This activity has not been received from Garmin.</p>
+        )
+      ) : (
+        <Status loaded={loaded} what="activity" />
+      )}
+    </>
+  );
+}
 
 export function DayView({ tool }: ViewProps) {
   const { app, context } = useHost();
@@ -408,29 +446,7 @@ export function DayView({ tool }: ViewProps) {
       setScreen({ kind: "day", loaded: current.day });
     };
 
-    return (
-      <>
-        <header className="header">
-          <button type="button" className="button" onClick={back}>
-            ← Back to day
-          </button>
-          <h1>
-            {current.loaded.state === "ready" && current.loaded.data
-              ? activityTitle(current.loaded.data)
-              : "Activity"}
-          </h1>
-        </header>
-        {current.loaded.state === "ready" ? (
-          current.loaded.data ? (
-            <ActivityPanel data={current.loaded.data} />
-          ) : (
-            <p className="muted">This activity has not been received from Garmin.</p>
-          )
-        ) : (
-          <Status loaded={current.loaded} what="activity" />
-        )}
-      </>
-    );
+    return <ActivityDetail loaded={current.loaded} onBack={back} />;
   }
 
   const loaded = current.loaded;
