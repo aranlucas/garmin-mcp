@@ -31,7 +31,11 @@ jobs:
           cache: true
           require-lockfile: true
       - name: Check generated Garmin API client
-        run: pnpm --filter garmin-api-codegen build && pnpm --filter garmin-api-codegen test && git diff --exit-code -- src/garmin-api
+        run: |
+          pnpm --filter garmin-api-codegen build
+          pnpm --filter garmin-api-codegen test
+          test "$(find src/garmin-api/wellness -type f)" = src/garmin-api/wellness/zod.gen.ts
+          git diff --exit-code -- src/garmin-api
       - name: Run checks and tests
         run: pnpm run check
       # Cloudflare Workers Builds also runs `pnpm run check`, without a browser; view tests run here only.

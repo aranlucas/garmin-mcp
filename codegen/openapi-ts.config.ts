@@ -62,5 +62,6 @@ export default defineConfig([
   // Downloaded from https://apis.garmin.com/tools/apiDocs/user-api.
   job("../docs/garmin-user-openapi.json", "../src/garmin-api/user", sdk()),
   // Downloaded from https://apis.garmin.com/tools/apiDocs/wellness-api.
-  job("../docs/garmin-wellness-openapi.json", "../src/garmin-api/wellness", sdk()),
+  // Wellness summaries arrive by push. Keep the reference schemas for fixtures.
+  job("../docs/garmin-wellness-openapi.json", "../src/garmin-api/wellness"),
 ]);
