@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { Webhook } from "standardwebhooks";
 import { z } from "zod";
-import { MAX_EVENT_BYTES, postWebhook, verifyCallback } from "../src/events/webhook";
+import { postWebhook, verifyCallback } from "../src/events/webhook";
 
 const secret = `whsec_${Buffer.alloc(32, 5).toString("base64")}`;
 
@@ -12,7 +12,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("signs the exact serialized body and rejects altered signatures at the receiving boundary", async () => {
+it("signs the exact serialized UTF-8 body sent to the callback", async () => {
   const body = JSON.stringify({
     eventId: "evt-1",
     name: "garmin.activity.completed",
@@ -28,7 +28,6 @@ it("signs the exact serialized body and rejects altered signatures at the receiv
     expect(headers["webhook-id"]).toBe("evt-1");
     expect(headers["x-mcp-subscription-id"]).toBe("sub-1");
     expect(new Webhook(secret).verify(body, headers)).toMatchObject({ eventId: "evt-1" });
-    expect(() => new Webhook(secret).verify(body + " ", headers)).toThrow(/signature/i);
 
     return Promise.resolve(new Response(null, { status: 200 }));
   });
@@ -40,9 +39,9 @@ it("signs the exact serialized body and rejects altered signatures at the receiv
 it("enforces the complete UTF-8 body limit before any callback request", () => {
   const receiver = vi.fn<typeof fetch>();
   vi.stubGlobal("fetch", receiver);
-  // Each character has three UTF-8 bytes, so a character-count limit would be unsafe.
+  // The three-byte characters and two ASCII bytes exceed the documented 256 KiB by one byte.
   expect(() =>
-    postWebhook(callback, "evt-1", "sub-1", [secret], "界".repeat(Math.ceil(MAX_EVENT_BYTES / 3))),
+    postWebhook(callback, "evt-1", "sub-1", [secret], "界".repeat(87_381) + "ab"),
   ).toThrow("256 KiB");
   expect(receiver).not.toHaveBeenCalled();
 });

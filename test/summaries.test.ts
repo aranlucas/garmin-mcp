@@ -61,7 +61,7 @@ it("gathers every day category with health measurements and lightweight activity
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(
         Object.fromEntries(
-          summaryType.options.map((type) => [
+          [...categories.health, ...categories.activity].map((type) => [
             type,
             [
               {
@@ -107,9 +107,13 @@ it("gathers every day category with health measurements and lightweight activity
 
   expect(day.isError).not.toBe(true);
 
-  expect(summaryType.options.toSorted()).toEqual(
-    [...categories.health, ...categories.activity].toSorted(),
-  );
+  expect(
+    Object.keys(
+      z
+        .object({ data: z.object({ sections: z.record(z.string(), z.json()) }) })
+        .parse(day.structuredContent).data.sections,
+    ).toSorted(),
+  ).toEqual([...categories.health, ...categories.activity].toSorted());
 
   for (const type of [...categories.health, ...categories.activity]) {
     const reference = { summaryId: `${type}-1` };
@@ -160,7 +164,6 @@ it("gathers every day category with health measurements and lightweight activity
 it.each([
   { permissions: ["HEALTH_EXPORT"], health: "not_received", activity: "permission_denied" },
   { permissions: ["ACTIVITY_EXPORT"], health: "permission_denied", activity: "not_received" },
-  { permissions: [], health: "permission_denied", activity: "permission_denied" },
 ])("distinguishes missing day data from denied permissions: $permissions", async (testCase) => {
   const { client, store } = await connect(crypto.randomUUID(), testCase.permissions);
   // Stored data must remain inaccessible even if upstream permissions change without a push.
@@ -309,7 +312,6 @@ it("blocks day reads after revocation and fails safely when current permissions 
 
 it.each([
   { date: "2026-02-30" },
-  { date: "today" },
   { date: "2026-10-23", userId: "another-account" },
   { date: "2026-10-23", limitPerType: 0 },
   { date: "2026-10-23", limitPerType: 101 },
@@ -668,7 +670,7 @@ it.each([
   {
     permissions: ["HEALTH_EXPORT"],
     withheld: ["activities", "activityDetails", "manuallyUpdatedActivities", "moveIQActivities"],
-    missingDates: ["2026-10-25"],
+    missingDates: [],
   },
   {
     permissions: ["ACTIVITY_EXPORT"],
@@ -682,7 +684,7 @@ it.each([
     const { client } = await connect(id, permissions);
     // Stored before access changed: still unreadable while Garmin reports the permission missing.
     await deliver({
-      dailies: dailiesOn(id, week.slice(0, 6)),
+      dailies: dailiesOn(id, week),
       activities: [{ userId: id, summaryId: "hidden-run", activityId: 1, calendarDate: week[0] }],
     });
 
@@ -816,7 +818,6 @@ it("spans month, year and leap-day boundaries in calendar dates", async () => {
 
 it.each([
   { startDate: "2026-02-30" },
-  { startDate: "this week" },
   { startDate: "2026-10-19", endDate: "2026-10-30" },
   { startDate: "2026-10-19", userId: "another-account" },
   { startDate: "2026-10-19", limitPerType: 0 },

@@ -5,7 +5,7 @@ import bundle from "../../build/mcp-apps/garmin-app.html?raw";
 import { appViews, type AppView } from "./views";
 
 /** One ui:// resource per view; each serves the same bundle with its view preselected. */
-export const appUris = {
+const appUris = {
   day: "ui://garmin/day.html",
   activity: "ui://garmin/activity.html",
   workout: "ui://garmin/workout.html",
