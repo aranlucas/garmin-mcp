@@ -72,7 +72,6 @@ Ordered by leverage. "Plan" marks findings that have a plan.
 - **Activity tools return complete time series to the model.** `get_garmin_activity` and `get_garmin_summary` return every decoded FIT message, and `toolResult` serializes the payload twice. This needs a product call. Plan 006 deliberately keeps samples out of the weekly review.
 - **A single oversized summary blocks its batch** (`summaries.data` is one TEXT value).
 - **`get_garmin_day` makes 20 Durable Object calls.** The `coverage()` store method from Plan 006 is a possible building block.
-- **The generated wellness client is unused.**
 - **MCP surface polish.** No `title` or `outputSchema` on tools; name-derived Training annotations; two `TrainingClient`s; server version mismatch.
 
 ## Findings considered and rejected or deferred

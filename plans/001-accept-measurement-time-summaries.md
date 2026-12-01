@@ -264,5 +264,5 @@ Stop and report back (do not improvise) if:
 ## Maintenance notes
 
 - `test/events.test.ts:775` builds its `bodyComps` fixture by spreading a sleep record, so it still uses a shape Garmin does not send. It keeps passing. A follow-up could switch it to the real shape to prove the `garmin.body_composition.recorded` event end to end.
-- `src/garmin-api/wellness/zod.gen.ts` contains generated schemas for every Garmin summary type (`zClientBodyComp`, `zClientBloodPressure`, and others) and nothing imports them. A follow-up could build one fixture per category from those schemas and push each through the receiver, which would catch this class of bug for all 19 categories.
+- `src/garmin-api/wellness/zod.gen.ts` contains generated schemas for every Garmin summary type (`zClientBodyComp`, `zClientBloodPressure`, and others). The generator's tests use a body composition fixture. A follow-up could build one fixture per category from those schemas and push each through the receiver, which would catch this class of bug for all 19 categories.
 - A reviewer should check that measurement records are not given a `startTime` in `src/push/handler.ts`. Two measurements at the same second must both be kept.

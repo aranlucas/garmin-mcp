@@ -133,6 +133,11 @@ pnpm build
 
 The checked-in `docs/garmin-*-openapi.json` files are API-generation inputs. Regenerate with `pnpm generate:api`; CI runs `pnpm --filter garmin-api-codegen build`, `pnpm --filter garmin-api-codegen test` and `git diff --exit-code -- src/garmin-api`. The generator uses a separate TypeScript 6 workspace for its compiler API dependency. The Personal snapshot comes from Garmin's [Personal Swagger page](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/); other snapshot origins and generation choices are recorded in [the generator config](codegen/openapi-ts.config.ts). Training's spec declares no required fields and gives an incorrect base URL for its paths, so the client retains explicit response validation and the config overrides its base URL.
 
+The Training and User snapshots generate HTTP SDKs for outgoing requests. The
+Wellness snapshot generates reference schemas for fixtures. Live Wellness
+summaries arrive through [the push handler](src/push/handler.ts) and use its
+inbound validation rules.
+
 ## Deployment and opt-in live verification
 
 `pnpm deploy` builds and deploys the Worker; `pnpm smoke` checks the deployed service. `pnpm inspector` connects to the deployed `/mcp` and requires Auth sign-in. These commands access live services and are separate from local verification.
