@@ -254,6 +254,12 @@ it("replays an activity route with linked charts and laps", async () => {
 
   await frame.getByRole("button", { name: "▶ Replay" }).click();
   await expect.poll(() => frame.getByRole("button", { name: "Pause" }).count()).toBe(1);
+  const position = frame.getByLabel("Replay position");
+  await expect.poll(async () => Number(await position.inputValue())).toBeGreaterThan(300);
+
+  await position.fill("100");
+  await expect.poll(() => frame.getByRole("button", { name: "▶ Replay" }).count()).toBe(1);
+  await expect.poll(() => frame.locator(".readout").textContent()).toContain("5:00");
 
   expect(host.errors).toEqual([]);
   expect(host.externalRequests).toEqual([]);

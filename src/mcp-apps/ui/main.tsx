@@ -1,7 +1,16 @@
 /** @jsxImportSource react */
-import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
+import type { App, AppEventMap, McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import { useApp, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
-import { StrictMode, useEffect, useState, type CSSProperties, type JSX } from "react";
+import {
+  StrictMode,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Dispatch,
+  type SetStateAction,
+  type JSX,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { isAppView, type AppView } from "../views";
 import { ActivityView } from "./activity-view";
@@ -33,26 +42,48 @@ function insets(context: McpUiHostContext): CSSProperties | undefined {
     : undefined;
 }
 
+function listenToHost(
+  created: App,
+  setTool: Dispatch<SetStateAction<ToolSession>>,
+  setContext: Dispatch<SetStateAction<McpUiHostContext>>,
+) {
+  const onInput = ({ arguments: args }: AppEventMap["toolinput"]) =>
+    setTool((previous) => ({ ...previous, input: args ?? {} }));
+
+  const onResult = (result: AppEventMap["toolresult"]) =>
+    setTool((previous) => ({ ...previous, result }));
+
+  const onCancel = () => setTool((previous) => ({ ...previous, cancelled: true }));
+
+  const onContext = (changed: AppEventMap["hostcontextchanged"]) =>
+    setContext((previous) => ({ ...previous, ...changed }));
+
+  created.addEventListener("toolinput", onInput);
+  created.addEventListener("toolresult", onResult);
+  created.addEventListener("toolcancelled", onCancel);
+  created.addEventListener("hostcontextchanged", onContext);
+
+  return () => {
+    created.removeEventListener("toolinput", onInput);
+    created.removeEventListener("toolresult", onResult);
+    created.removeEventListener("toolcancelled", onCancel);
+    created.removeEventListener("hostcontextchanged", onContext);
+  };
+}
+
 function GarminApp() {
   const [tool, setTool] = useState<ToolSession>({ input: {}, cancelled: false });
   const [context, setContext] = useState<McpUiHostContext>({});
+
+  // Register before the handshake so the host’s first tool result cannot be missed.
+  const unsubscribe = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => unsubscribe.current?.(), []);
 
   const { app, isConnected, error } = useApp({
     appInfo: { name: "Garmin MCP", version: "1.0.0" },
     capabilities: {},
     onAppCreated(created) {
-      created.addEventListener("toolinput", ({ arguments: args }) =>
-        setTool((previous) => ({ ...previous, input: args ?? {} })),
-      );
-      created.addEventListener("toolresult", (result) =>
-        setTool((previous) => ({ ...previous, result })),
-      );
-      created.addEventListener("toolcancelled", () =>
-        setTool((previous) => ({ ...previous, cancelled: true })),
-      );
-      created.addEventListener("hostcontextchanged", (changed) =>
-        setContext((previous) => ({ ...previous, ...changed })),
-      );
+      unsubscribe.current = listenToHost(created, setTool, setContext);
     },
   });
 

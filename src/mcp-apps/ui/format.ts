@@ -84,3 +84,21 @@ export function words(value: string): string {
 function pad(value: number): string {
   return String(value).padStart(2, "0");
 }
+
+const dateFormatters = new Map<string | undefined, Intl.DateTimeFormat>();
+
+export function today(timeZone: string | undefined): string {
+  let formatter = dateFormatters.get(timeZone);
+
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    dateFormatters.set(timeZone, formatter);
+  }
+
+  return formatter.format(new Date());
+}

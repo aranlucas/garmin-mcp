@@ -1,7 +1,17 @@
 /** @jsxImportSource react */
 import { useState } from "react";
 import { z } from "zod";
-import { clock, count, DASH, hoursMinutes, kilometers, pace, words, type Measure } from "./format";
+import {
+  clock,
+  count,
+  DASH,
+  hoursMinutes,
+  kilometers,
+  pace,
+  today,
+  words,
+  type Measure,
+} from "./format";
 import { readResult, Status, useHost, type ViewProps } from "./host";
 
 const num = z.number().finite();
@@ -40,7 +50,7 @@ const workout = z.looseObject({
   segments: z.array(z.looseObject({ segmentOrder: num, sport: z.string(), steps: z.array(step) })),
 });
 
-export const workoutData = z.union([workout, z.looseObject({ accepted: z.literal(true) })]);
+const workoutData = z.union([workout, z.looseObject({ accepted: z.literal(true) })]);
 
 type Workout = z.infer<typeof workout>;
 
@@ -307,14 +317,7 @@ function StepLine({ s }: StepProps) {
 function Schedule({ data }: ScheduleProps) {
   const { app, context } = useHost();
 
-  const [date, setDate] = useState(() =>
-    new Intl.DateTimeFormat("en-CA", {
-      timeZone: context.timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date()),
-  );
+  const [date, setDate] = useState(() => today(context.timeZone));
 
   const [sent, setSent] = useState(false);
 

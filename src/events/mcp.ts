@@ -41,12 +41,10 @@ export function registerEvents(
         return { events: [] };
       }
 
-      const permissions = await client.getPermissions(ctx.mcpReq.signal);
+      const permissions = new Set(await client.getPermissions(ctx.mcpReq.signal));
 
       return {
-        events: eventDefinitions.filter((event) =>
-          permissions.includes(eventPermission(event.name)),
-        ),
+        events: eventDefinitions.filter((event) => permissions.has(eventPermission(event.name))),
       };
     },
   );

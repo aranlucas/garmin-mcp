@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import type {
   App,
   McpUiHostContext,
@@ -101,19 +100,4 @@ export function shareWithModel(app: App | null, text: string): void {
   app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => {});
 }
 
-interface StatusProps {
-  loaded: Loaded<unknown>;
-  what: string;
-}
-
-export function Status({ loaded, what }: StatusProps) {
-  return loaded.state === "error" ? (
-    <p role="alert" className="error">
-      {loaded.message}
-    </p>
-  ) : (
-    <p className="muted" aria-live="polite">
-      Loading {what}…
-    </p>
-  );
-}
+export { Status } from "./status";
