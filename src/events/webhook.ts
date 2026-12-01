@@ -7,7 +7,7 @@ import { z } from "zod";
 import { readBounded } from "../garmin";
 import { eventCodes } from "./protocol";
 
-export const MAX_EVENT_BYTES = 256 * 1024;
+const MAX_EVENT_BYTES = 256 * 1024;
 
 type CallbackFailure =
   | "connection_refused"

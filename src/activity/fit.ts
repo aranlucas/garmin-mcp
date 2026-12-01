@@ -3,11 +3,11 @@ import { z } from "zod";
 
 export const MAX_FIT_BYTES = 1024 * 1024;
 
-export const MAX_FIT_MESSAGES = 25_000;
+const MAX_FIT_MESSAGES = 25_000;
 
-export const MAX_STRENGTH_SETS = 2_000;
+const MAX_STRENGTH_SETS = 2_000;
 
-export const MAX_EXERCISE_ENTRIES = 4_000;
+const MAX_EXERCISE_ENTRIES = 4_000;
 
 export const MAX_DECODED_FIT_BYTES = 8 * 1024 * 1024;
 

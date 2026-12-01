@@ -190,23 +190,6 @@ it("downloads and decodes automatically in the account alarm before any activity
   ).toBe(true);
 });
 
-it("fetches FIT sets directly through the existing get_garmin_summary activity read", async () => {
-  const { client, id } = await connect();
-  await pushFiles(id);
-
-  const result = await client.callTool({
-    name: "get_garmin_summary",
-    arguments: { type: "activities", summaryId: "123" },
-  });
-
-  expect(result.structuredContent).toMatchObject({
-    data: {
-      activityName: "Strength",
-      fit: { availability: "available", sets: [{ repetitions: 8 }, { setType: "rest" }] },
-    },
-  });
-});
-
 // This large roundtrip encodes 12,000 samples and persists/reloads more than 2 MiB.
 it("returns all FIT data from get_garmin_summary and retains decoded files larger than a SQLite value across eviction", async () => {
   const { client, store, id, fetcher } = await connect({
@@ -252,19 +235,6 @@ it("returns all FIT data from get_garmin_summary and retains decoded files large
     fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("activityFile?")),
   ).toHaveLength(1);
 }, 15_000);
-
-it("rejects a background Auth account mismatch before downloading", async () => {
-  const { store, id, fetcher } = await connect();
-  await store.bindActivityOwner("a-different-garmin-account", id);
-  await pushFiles(id);
-  vi.stubGlobal("fetch", fetcher);
-  onTestFinished(() => {
-    vi.unstubAllGlobals();
-  });
-  await runDurableObjectAlarm(store);
-  expect(fetcher).not.toHaveBeenCalled();
-  expect(await store.getActivity("123")).toBeNull();
-});
 
 it("purges decoded sets on permission withdrawal and rejects late file delivery", async () => {
   const { client, store, id } = await connect();

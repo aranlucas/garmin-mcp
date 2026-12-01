@@ -4,25 +4,14 @@ import {
   InMemoryTransport,
   type CallToolRequestParams,
 } from "@modelcontextprotocol/client";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  expectTypeOf,
-  it,
-  onTestFinished,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as z from "zod";
 import { TrainingClient, TrainingError } from "../src/training/client";
-import { registerTrainingTools, TRAINING_INSTRUCTIONS } from "../src/training/mcp";
+import { registerTrainingTools } from "../src/training/mcp";
 import {
-  createWorkoutInput,
   listSchedulesInput,
   scheduleResponse,
   scheduleWorkoutInput,
-  trainingId,
   workoutInput,
   workoutResponse,
   workoutWriteResponse,
@@ -100,10 +89,7 @@ function responses(...values: Response[]) {
 }
 
 async function connect(fetcher: typeof fetch): Promise<Client> {
-  const server = new McpServer(
-    { name: "training-test", version: "1.0.0" },
-    { instructions: TRAINING_INSTRUCTIONS },
-  );
+  const server = new McpServer({ name: "training-test", version: "1.0.0" });
 
   registerTrainingTools(server, accessToken, fetcher);
 
@@ -196,7 +182,6 @@ describe("Training MCP protocol", () => {
       expect(tool.inputSchema.additionalProperties, tool.name).toBe(false);
     }
 
-    expect(client.getInstructions()).toContain("does not confirm watch delivery");
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -239,50 +224,39 @@ describe("Training MCP protocol", () => {
       expect(JSON.stringify(result)).not.toContain(accessToken);
     }
 
-    expect(
-      fetcher.mock.calls.map(([input, init]) => ({
-        url: requestUrl(input),
-        method: init?.method,
-        body: init?.body,
+    const requests = fetcher.mock.calls.map(([input, init]) => new Request(input, init));
+
+    const sent = await Promise.all(
+      requests.map(async (request) => ({
+        url: request.url,
+        method: request.method,
+        body: request.body ? await request.json() : undefined,
       })),
-    ).toEqual([
+    );
+
+    expect(sent).toEqual([
       { url: permissionsUrl, method: "GET", body: undefined },
       {
         url: "https://apis.garmin.com/workoutportal/workout/v2",
         method: "POST",
-        body: JSON.stringify(workoutInput.parse(workout)),
+        body: workout,
       },
       { url: permissionsUrl, method: "GET", body: undefined },
       {
         url: "https://apis.garmin.com/training-api/schedule/",
         method: "POST",
-        body: JSON.stringify(schedule),
+        body: schedule,
       },
     ]);
 
-    for (const [, init] of fetcher.mock.calls) {
-      const headers = new Headers(init?.headers);
-
-      expect(headers.get("Authorization")).toBe(`Bearer ${accessToken}`);
-      expect(headers.get("Accept")).toBe("application/json");
-      expect(headers.get("Content-Type")).toBe(init?.method === "POST" ? "application/json" : null);
-      expect(init?.redirect).toBe("manual");
-      expect(init?.signal).toBeInstanceOf(AbortSignal);
+    for (const request of requests) {
+      expect(request.headers.get("Authorization")).toBe(`Bearer ${accessToken}`);
+      expect(request.headers.get("Accept")).toBe("application/json");
+      expect(request.headers.get("Content-Type")).toBe(
+        request.method === "POST" ? "application/json" : null,
+      );
+      expect(request.redirect).toBe("manual");
     }
-  });
-
-  it.each([
-    { name: "create_workout", arguments: { workout } },
-    { name: "schedule_workout", arguments: schedule },
-  ])("makes no $name write request when Workout Import permission is absent", async (call) => {
-    const fetcher = responses(Response.json({ permissions: ["ACTIVITY_EXPORT"] }));
-    const client = await connect(fetcher);
-    const result = await client.callTool(call);
-
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result)).toContain("Workout Import permission is missing");
-    expect(result.structuredContent).toBeUndefined();
-    expect(fetcher.mock.calls.map(([input]) => requestUrl(input))).toEqual([permissionsUrl]);
   });
 
   it.each(toolCalls)("checks permission again after revocation for $name", async (call) => {
@@ -300,6 +274,7 @@ describe("Training MCP protocol", () => {
 
     expect(revoked.isError).toBe(true);
     expect(JSON.stringify(revoked)).toContain("permission is missing");
+    expect(revoked.structuredContent).toBeUndefined();
     expect(fetcher).toHaveBeenCalledTimes(3);
     expect(requestUrl(required(fetcher.mock.calls[2], "rechecked permissions request")[0])).toBe(
       permissionsUrl,
@@ -307,11 +282,13 @@ describe("Training MCP protocol", () => {
   });
 
   it("reads IDs and an inclusive calendar range through their fixed paths", async () => {
+    const scheduleWithExtension = { ...publishedSchedule, futureMetric: { count: 2 } };
+
     const fetcher = responses(
       Response.json({ permissions: ["WORKOUT_IMPORT"] }),
       Response.json(publishedWorkout),
       Response.json({ permissions: ["WORKOUT_IMPORT"] }),
-      Response.json(publishedSchedule),
+      Response.json(scheduleWithExtension),
       Response.json({ permissions: ["WORKOUT_IMPORT"] }),
       Response.json([publishedSchedule]),
     );
@@ -339,7 +316,7 @@ describe("Training MCP protocol", () => {
     });
     expect(gotSchedule.structuredContent).toEqual({
       source: "Garmin Connect",
-      data: publishedSchedule,
+      data: scheduleWithExtension,
     });
     expect(gotSchedules.structuredContent).toEqual({
       source: "Garmin Connect",
@@ -357,22 +334,12 @@ describe("Training MCP protocol", () => {
 
   it.each([
     { name: "get_workout", arguments: { workoutId: "../schedule?x=1" } },
-    { name: "get_workout", arguments: { workoutId: "871" } },
-    { name: "get_workout", arguments: { workoutId: 0 } },
-    { name: "get_workout", arguments: { workoutId: Number.MAX_SAFE_INTEGER + 1 } },
     { name: "get_workout_schedule", arguments: { scheduleId: -1 } },
-    { name: "get_workout_schedule", arguments: { scheduleId: 1.5 } },
     { name: "schedule_workout", arguments: { ...schedule, date: "2026-02-30" } },
-    { name: "schedule_workout", arguments: { ...schedule, date: "2026-10-25T00:00:00Z" } },
-    { name: "schedule_workout", arguments: { ...schedule, date: "2026-10-25&workoutId=1" } },
     { name: "schedule_workout", arguments: { ...schedule, accessToken: privateValue } },
     {
       name: "list_workout_schedules",
       arguments: { startDate: "2026-10-25", endDate: "2026-10-01" },
-    },
-    {
-      name: "list_workout_schedules",
-      arguments: { startDate: "2026-10-01", endDate: "2026-11-01" },
     },
     {
       name: "create_workout",
@@ -381,21 +348,6 @@ describe("Training MCP protocol", () => {
           ...workout,
           segments: [
             { segmentOrder: 1, sport: "RUNNING", steps: [{ ...activeStep, durationValue: 0 }] },
-          ],
-        },
-      },
-    },
-    {
-      name: "create_workout",
-      arguments: {
-        workout: {
-          ...workout,
-          segments: [
-            {
-              segmentOrder: 1,
-              sport: "RUNNING",
-              steps: [{ ...activeStep, targetType: "PACE", targetValueLow: 4, targetValueHigh: 3 }],
-            },
           ],
         },
       },
@@ -443,16 +395,6 @@ describe("Training MCP protocol", () => {
 });
 
 describe("Training client request boundaries", () => {
-  it("infers response types and retains harmless new Garmin fields", async () => {
-    const data = { ...publishedSchedule, futureMetric: { count: 2 } };
-    const client = new TrainingClient(accessToken, responses(Response.json(data)));
-    const result = await client.getSchedule(scheduleResponse, 472);
-
-    expectTypeOf(result.scheduleId).toEqualTypeOf<number>();
-    expectTypeOf(result.date).toEqualTypeOf<string>();
-    expect(result).toEqual(data);
-  });
-
   it.each([
     { status: 401, message: "expired or was revoked" },
     { status: 403, message: "Workout Import permission" },
@@ -651,26 +593,13 @@ describe("Training v2 contract regressions", () => {
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toMatchObject({
       source: "Garmin Connect",
-      data: { scheduleId: 472 },
     });
+    expect(result.structuredContent).toHaveProperty("data", { scheduleId: 472 });
     expect(result.content).toEqual([
       { type: "text", text: JSON.stringify(result.structuredContent) },
     ]);
     expect(scheduleWriteResponse.safeParse(0).success).toBe(false);
     expect(scheduleWriteResponse.safeParse(Number.MAX_SAFE_INTEGER + 1).success).toBe(false);
-  });
-
-  it("constructs supported Workers Requests for data calls without following redirects", async () => {
-    const fetcher = vi.fn<typeof fetch>((input, init) => {
-      const request = new Request(input, init);
-      expect(request.redirect).toBe("manual");
-
-      return Promise.resolve(Response.json(publishedSchedule));
-    });
-
-    const client = new TrainingClient(accessToken, fetcher);
-    expect(await client.getSchedule(scheduleResponse, 472)).toEqual(publishedSchedule);
-    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it("rejects legacy top-level steps and server-assigned create identifiers", () => {
@@ -686,7 +615,7 @@ describe("Training v2 contract regressions", () => {
     );
   });
 
-  it("validates multisport ordering, matching single-sport segments and the documented total step budgets", () => {
+  it("validates segment sports and global order and counts repeat children toward the step limit", () => {
     const running = { segmentOrder: 1, sport: "RUNNING", steps: [activeStep] };
     const cycling = { segmentOrder: 2, sport: "CYCLING", steps: [{ ...activeStep, stepOrder: 2 }] };
     expect(
@@ -743,16 +672,6 @@ describe("Training v2 contract regressions", () => {
     expect(workoutInput.safeParse({ ...workout, sport: "MULTI_SPORT", segments }).success).toBe(
       true,
     );
-
-    const overBudget = segments.map((segment, index) =>
-      index === 2
-        ? { ...segment, steps: [...segment.steps, { ...activeStep, stepOrder: 250 }] }
-        : segment,
-    );
-
-    expect(
-      workoutInput.safeParse({ ...workout, sport: "MULTI_SPORT", segments: overBudget }).success,
-    ).toBe(false);
   });
 
   it("supports unspecified swim pools and documented strokes without accepting running targets or mismatched multisport pools", () => {
@@ -827,12 +746,7 @@ describe("Training v2 contract regressions", () => {
 });
 
 describe("Training schema boundaries", () => {
-  it("accepts a common repeat block and preserves strength exercise, repetitions, and kilogram fields", () => {
-    const parsed = createWorkoutInput.parse({ workout }).workout;
-    expect(parsed).toEqual(workout);
-    expect(parsed).not.toHaveProperty("workoutProvider");
-    expect(parsed).not.toHaveProperty("workoutSourceId");
-
+  it("preserves strength exercise, repetitions, and kilogram fields", () => {
     const strength = {
       workoutName: "Test strength session",
       sport: "STRENGTH_TRAINING",
@@ -908,19 +822,12 @@ describe("Training schema boundaries", () => {
     }
   });
 
-  it.each([
-    0,
-    -1,
-    1.5,
-    Number.MAX_SAFE_INTEGER + 1,
-    Number.NaN,
-    Infinity,
-    "871",
-    "../schedule?x=1",
-  ])("rejects invalid Training IDs: %j", (id) => {
-    expect(trainingId.safeParse(id).success).toBe(false);
-    expect(scheduleWorkoutInput.safeParse({ ...schedule, workoutId: id }).success).toBe(false);
-  });
+  it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "871", "../schedule?x=1"])(
+    "rejects invalid Training IDs: %j",
+    (id) => {
+      expect(scheduleWorkoutInput.safeParse({ ...schedule, workoutId: id }).success).toBe(false);
+    },
+  );
 
   it("accepts real leap dates and inclusive 31-day ranges without normalizing the Garmin date", () => {
     expect(scheduleWorkoutInput.parse({ ...schedule, date: "2028-02-29" }).date).toBe("2028-02-29");

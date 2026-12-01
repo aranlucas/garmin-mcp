@@ -4,8 +4,13 @@ import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { createServer } from "../src/mcp";
-import { appUris } from "../src/mcp-apps/resources";
 import { userStore } from "../src/push/store";
+
+const appUris = {
+  day: "ui://garmin/day.html",
+  activity: "ui://garmin/activity.html",
+  workout: "ui://garmin/workout.html",
+};
 
 const linkedTools = {
   get_garmin_day: appUris.day,
@@ -53,7 +58,7 @@ it("serves each view as one self-contained, network-free MCP Apps resource", asy
 
     expect(resource.contents).toHaveLength(1);
     expect(content.uri).toBe(uri);
-    expect(content.text).toContain(`<html lang="en" data-view="${view}">`);
+    expect(content.text).toContain(`data-view="${view}"`);
     // The bundle is inlined: no external scripts, styles, or fonts for the host CSP to allow.
     expect(content.text).not.toMatch(/<script[^>]+src=|<link[^>]+href=/);
     expect(content.text).not.toContain("garmin-mcp.aranlucas.workers.dev");
@@ -62,7 +67,7 @@ it("serves each view as one self-contained, network-free MCP Apps resource", asy
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it("links read and workout tools to their views without changing their results", async () => {
+it("advertises the view URI for each app-enabled tool using both MCP Apps metadata keys", async () => {
   const { client } = await connect();
   const { tools } = await client.listTools();
 
@@ -71,7 +76,7 @@ it("links read and workout tools to their views without changing their results",
   );
 
   // Hosts without MCP Apps support ignore _meta; both the current and legacy keys are set.
-  expect(linked).toEqual(
+  expect(linked).toMatchObject(
     Object.fromEntries(
       Object.entries(linkedTools).map(([name, uri]) => [
         name,

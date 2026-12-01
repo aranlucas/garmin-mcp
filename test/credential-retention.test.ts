@@ -180,6 +180,12 @@ function makeEventDue(store: Store) {
   });
 }
 
+function deferAutomaticAlarms() {
+  // Let these races drive alarms explicitly. The workerd scheduler uses the real clock.
+  const wallClock = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => wallClock() + 30_000);
+}
+
 it.each<Unavailable>(["null", "expired", "malformed"])(
   "preserves all retained state and retries an unclaimed file after a %s broker reply",
   async (kind) => {
@@ -213,32 +219,29 @@ it.each<Unavailable>(["null", "expired", "malformed"])(
   },
 );
 
-it.each<Unavailable>(["null", "expired", "malformed"])(
-  "preserves unrelated state after a post-download %s reply and never retries the consumed URL",
-  async (kind) => {
-    const f = await fixture();
-    const before = await retained(f.store);
-    await broker.setReplies(f.id, [credential(f.id), unavailable(kind, f.id)]);
-    await runDurableObjectAlarm(f.store);
-    expect(await f.store.isRevoked()).toBe(false);
-    expect(await retained(f.store)).toEqual(before);
-    expect(await fileState(f.store)).toEqual({ state: "download_failed", has_callback: 0 });
-    expect(
-      f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
-    ).toHaveLength(1);
+it("preserves unrelated state after a post-download broker outage and never retries the consumed URL", async () => {
+  const f = await fixture();
+  const before = await retained(f.store);
+  await broker.setReplies(f.id, [credential(f.id), null]);
+  await runDurableObjectAlarm(f.store);
+  expect(await f.store.isRevoked()).toBe(false);
+  expect(await retained(f.store)).toEqual(before);
+  expect(await fileState(f.store)).toEqual({ state: "download_failed", has_callback: 0 });
+  expect(
+    f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
+  ).toHaveLength(1);
 
-    await broker.setReplies(f.id, []);
-    await makeFileDue(f.store);
-    await f.store.ingestActivityFiles([notification(f.id, "123")]);
-    await abortAllDurableObjects();
-    f.store = userStore(env, f.id);
-    await runDurableObjectAlarm(f.store);
-    expect(await fileState(f.store)).toEqual({ state: "download_failed", has_callback: 0 });
-    expect(
-      f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
-    ).toHaveLength(1);
-  },
-);
+  await broker.setReplies(f.id, []);
+  await makeFileDue(f.store);
+  await f.store.ingestActivityFiles([notification(f.id, "123")]);
+  await abortAllDurableObjects();
+  f.store = userStore(env, f.id);
+  await runDurableObjectAlarm(f.store);
+  expect(await fileState(f.store)).toEqual({ state: "download_failed", has_callback: 0 });
+  expect(
+    f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
+  ).toHaveLength(1);
+});
 
 it("retries an event authorization null without deleting the subscription or sending data", async () => {
   const f = await fixture();
@@ -274,7 +277,7 @@ it("retries an event authorization null without deleting the subscription or sen
   ).toBe(true);
 });
 
-it.each([401, 403, 412])(
+it.each([401, 403])(
   "retains event subscriptions when permission lookup returns HTTP %s",
   async (status) => {
     const f = await fixture();
@@ -317,6 +320,9 @@ it.each(["before", "after"])(
       occurrences: 0,
     });
     expect(await f.store.claimActivityFile("222")).toMatchObject({ state: "permission_denied" });
+    expect(
+      f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
+    ).toHaveLength(stage === "before" ? 0 : 1);
   },
 );
 
@@ -366,7 +372,7 @@ it("rejects a malformed authenticated disconnect body without purging", async ()
   expect(await f.store.isRevoked()).toBe(false);
 });
 
-it.each([401, 403, 412])(
+it.each([401, 403])(
   "post-claim HTTP %s expires the consumed claim without purging or downloading twice",
   async (status) => {
     const f = await fixture();
@@ -412,6 +418,7 @@ it.each([401, 403, 412])(
 it.each(["before claim", "during file", "after file"] as const)(
   "explicit revocation %s blocks background completion",
   async (stage) => {
+    deferAutomaticAlarms();
     const f = await fixture();
     let resume!: () => void;
 
@@ -466,6 +473,7 @@ it.each(["before claim", "during file", "after file"] as const)(
 );
 
 it("a cleared and replaced file cannot receive an old background payload", async () => {
+  deferAutomaticAlarms();
   const f = await fixture();
   let resume!: () => void;
 

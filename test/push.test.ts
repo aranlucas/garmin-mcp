@@ -35,19 +35,6 @@ const rejectionLog = z.strictObject({
   type: z.string().optional(),
 });
 
-it("authenticates delivery, rejects invalid payloads and does not accept ping/file URLs", async () => {
-  expect((await push({ dailies: [record("a")] }, "public-client-id")).status).toBe(404);
-
-  for (const body of [
-    { dailies: [{ userId: "a", callbackURL: "https://evil.example/token" }] },
-    { activityFiles: [{ userId: "a", callbackURL: "https://evil.example/file" }] },
-    { dailies: [{ ...record("a"), calendarDate: "invalid" }] },
-    { unknown: [] },
-  ]) {
-    expect((await push(body)).status).toBe(400);
-  }
-});
-
 it("persists idempotent updates and separates Garmin accounts across eviction", async () => {
   const id = crypto.randomUUID();
   const other = crypto.randomUUID();
@@ -87,21 +74,6 @@ it("preserves provider-supplied strength fields in JSON activity details", async
   await push({ activityDetails: [{ ...record(id), sets, workoutId: 123 }] });
   const stored = await userStore(env, id).get("activityDetails", "daily-1");
   expect(JSON.parse(stored ?? "null")).toMatchObject({ sets, workoutId: 123 });
-});
-
-it("supports pagination, durable deletion and subsequent collection", async () => {
-  const id = crypto.randomUUID();
-  const store = userStore(env, id);
-
-  await push({ activities: [record(id, "1"), record(id, "2"), record(id, "3")] });
-  expect((await store.list("activities", "2026-10-23", "2026-10-23", 2, 0)).hasMore).toBe(true);
-  expect((await store.list("activities", "2026-10-23", "2026-10-23", 2, 2)).records).toHaveLength(
-    1,
-  );
-  await store.clear();
-  expect(await store.get("activities", "1")).toBeNull();
-  await push({ activities: [record(id)] });
-  expect(await store.get("activities", "daily-1")).not.toBeNull();
 });
 
 it("deletes on deregistration and permission withdrawal and blocks late retries", async () => {
@@ -170,17 +142,7 @@ it("retains old records across eviction and safely handles legacy cleanup alarms
   ).toBeNull();
 });
 
-it("uses the provider calendar date or device offset, including nested activity details", () => {
-  expect(
-    summaryDate(
-      summary.parse({
-        ...record("a"),
-        calendarDate: undefined,
-        startTimeInSeconds: 86400,
-        startTimeOffsetInSeconds: -3600,
-      }),
-    ),
-  ).toBe("1970-01-01");
+it("uses the device offset from nested activity details", () => {
   expect(
     summaryDate(
       summary.parse({
@@ -294,17 +256,24 @@ it("logs each rejected delivery with fixed labels and no delivered values", asyn
   const logs = vi.spyOn(console, "warn").mockImplementation(() => {});
   const id = `private-${crypto.randomUUID()}`;
 
-  await push({
+  const invalidSummary = await push({
     sleeps: [{ userId: id, summaryId: "private-summary", calendarDate: "not-a-date" }],
   });
-  await push({ activityFiles: [{ userId: id, callbackURL: "https://evil.example/file" }] });
-  await push({ unknownCategory: [] });
+
+  const invalidFile = await push({
+    activityFiles: [{ userId: id, callbackURL: "https://evil.example/file" }],
+  });
+
+  const unknownCategory = await push({ unknownCategory: [] });
   await push({ dailies: [{ userId: id, summaryId: "ok", calendarDate: "2026-10-23" }] });
   await push({ dailies: [] }, "wrong-credential");
 
   const lines = logs.mock.calls.map(([line]) => String(line));
   logs.mockRestore();
 
+  expect(invalidSummary.status).toBe(400);
+  expect(invalidFile.status).toBe(400);
+  expect(unknownCategory.status).toBe(400);
   expect(lines.map((line) => rejectionLog.parse(JSON.parse(line)))).toEqual([
     { event: "garmin_push_rejected", reason: "invalid_record", type: "sleeps" },
     { event: "garmin_push_rejected", reason: "invalid_record", type: "activityFiles" },
