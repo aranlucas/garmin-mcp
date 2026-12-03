@@ -36,15 +36,12 @@ jobs:
           pnpm --filter garmin-api-codegen test
           test "$(find src/garmin-api/wellness -type f)" = src/garmin-api/wellness/zod.gen.ts
           git diff --exit-code -- src/garmin-api
-      - name: Run checks and tests alongside browser setup
-        run: pnpm run --no-bail "/^(check|install:chromium)$/"
-      - name: Run MCP Apps view tests
-        run: pnpm run test:apps
       - name: Build
         run: pnpm run build
-      # e2e reuses the installed shell or provisions its own revision if the two pins diverge.
-      - name: Run deterministic MCP Apps journeys
-        run: pnpm exec e2e run
+      - name: Run Worker checks and deterministic MCP Apps journeys
+        run: pnpm run --no-bail "/^check:(worker|journeys)$/"
+      - name: Run MCP Apps view tests
+        run: pnpm exec vitest run --project apps
       # Restores only the two audited source files; the rest of the tree (tests, harness, fixtures)
       # stays current. Every journey and the Worker case mark the expected failure after their
       # actions and reply barriers succeed, so harness errors and unexpected passes fail this step.
