@@ -36,11 +36,8 @@ jobs:
           pnpm --filter garmin-api-codegen test
           test "$(find src/garmin-api/wellness -type f)" = src/garmin-api/wellness/zod.gen.ts
           git diff --exit-code -- src/garmin-api
-      - name: Run checks and tests
-        run: pnpm run check
-      # Cloudflare Workers Builds also runs `pnpm run check`, without a browser; view tests run here only.
-      - name: Install Chromium headless shell for browser tests
-        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Run checks and tests alongside browser setup
+        run: pnpm run --no-bail "/^(check|install:chromium)$/"
       - name: Run MCP Apps view tests
         run: pnpm run test:apps
       - name: Build

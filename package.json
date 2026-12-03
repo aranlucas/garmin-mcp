@@ -13,6 +13,7 @@
     "generate:api": "pnpm --filter garmin-api-codegen generate",
     "typecheck": "cf workers types && tsc --noEmit",
     "test": "pnpm run build:apps && vitest run --project worker",
+    "install:chromium": "playwright install --with-deps --only-shell chromium",
     "test:apps": "pnpm run build:apps && vitest run --project apps",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm test",
     "build": "pnpm run build:apps && vite build",
