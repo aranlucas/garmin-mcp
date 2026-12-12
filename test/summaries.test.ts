@@ -651,6 +651,68 @@ it("reviews seven dates with a per-category coverage matrix and cited, sample-fr
   expect(serialized).not.toContain("private-access");
 });
 
+it("counts an overnight activity once in the week it started on the device", async () => {
+  const id = crypto.randomUUID();
+  const { client } = await connect(id, ["ACTIVITY_EXPORT"]);
+  const measurements = { durationInSeconds: 1800, distanceInMeters: 5000 };
+  await deliver({
+    activities: [
+      {
+        userId: id,
+        summaryId: "overnight",
+        activityId: 123,
+        // Sunday 23:50 to Monday 00:20 locally, entirely Monday in UTC.
+        startTimeInSeconds: Date.parse("2026-10-26T06:50:00Z") / 1000,
+        startTimeOffsetInSeconds: -7 * 3600,
+        ...measurements,
+      },
+    ],
+  });
+
+  const activity = await client.callTool({
+    name: "get_garmin_activity",
+    arguments: { activityId: "123" },
+  });
+
+  expect(activity.structuredContent).toMatchObject({
+    data: { summary: { summaryId: "overnight", ...measurements } },
+  });
+
+  const weekOfStart = await client.callTool({
+    name: "get_garmin_week",
+    arguments: { startDate: "2026-10-19" },
+  });
+
+  expect(weekOfStart.structuredContent).toMatchObject({
+    data: {
+      coverage: { activities: { counts: { "2026-10-25": 1 } } },
+      evidence: {
+        activities: {
+          records: [
+            {
+              date: "2026-10-25",
+              activityId: "123",
+              fields: measurements,
+            },
+          ],
+        },
+      },
+    },
+  });
+
+  const followingWeek = await client.callTool({
+    name: "get_garmin_week",
+    arguments: { startDate: "2026-10-26" },
+  });
+
+  expect(followingWeek.structuredContent).toMatchObject({
+    data: {
+      coverage: { activities: { availability: "not_received", counts: { "2026-10-26": 0 } } },
+      evidence: { activities: { records: [] } },
+    },
+  });
+});
+
 it("marks a week complete only when every date has a daily summary and nothing is withheld", async () => {
   const id = crypto.randomUUID();
   const { client } = await connect(id, ["HEALTH_EXPORT", "ACTIVITY_EXPORT"]);
