@@ -392,7 +392,8 @@ export class GarminUserData extends DurableObject<Env> {
     return this.clear();
   }
   activate() {
-    this.ctx.storage.sql.exec("DELETE FROM settings");
+    // Keep permissionTime: a delayed withdrawal older than the latest change must stay ignored.
+    this.ctx.storage.sql.exec("DELETE FROM settings WHERE key<>'permissionTime'");
   }
   permissions(permissions: string[], changedAt: number) {
     if (changedAt <= (this.setting("permissionTime") ?? -1)) {

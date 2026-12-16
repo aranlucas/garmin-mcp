@@ -252,6 +252,29 @@ it("withdraws only the affected data category and ignores stale permission event
   expect(await store.get("dailies", "daily-1")).not.toBeNull();
 });
 
+it("keeps permission-change ordering when Auth reactivates a disconnected account", async () => {
+  const id = crypto.randomUUID();
+  const store = userStore(env, id);
+
+  const change = async (permissions: string[], changeTimeInSeconds: number) => {
+    const response = await push({
+      userPermissionsChange: [{ userId: id, permissions, changeTimeInSeconds }],
+    });
+
+    expect(response.status).toBe(200);
+  };
+
+  await change(["HEALTH_EXPORT", "ACTIVITY_EXPORT"], 20);
+  await push({ deregistrations: [{ userId: id }] });
+  await store.activate();
+  await push({ dailies: [record(id)] });
+  // Garmin retries a withdrawal made before the latest change; it must not purge reconnected data.
+  await change(["ACTIVITY_EXPORT"], 10);
+  expect(await store.get("dailies", "daily-1")).not.toBeNull();
+  await change(["ACTIVITY_EXPORT"], 30);
+  expect(await store.get("dailies", "daily-1")).toBeNull();
+});
+
 it("logs each rejected delivery with fixed labels and no delivered values", async () => {
   const logs = vi.spyOn(console, "warn").mockImplementation(() => {});
   const id = `private-${crypto.randomUUID()}`;
