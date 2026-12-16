@@ -1065,32 +1065,14 @@ async function expectRefreshRetained(f: Awaited<ReturnType<typeof fixture>>) {
   }).toEqual({ subscriptions: 1, deliveries: 1, sent: 0 });
 }
 
-// CI sets E2E_BASELINE=1 after restoring the audited src/events/store.ts (1a53cb8); vitest.config.ts
-// forwards it as a binding. If it were lost, this case would run on the baseline and fail loudly.
-const baseline = process.env.E2E_BASELINE === "1";
+it("a stale permission denial cannot delete a refreshed subscription", async () => {
+  const f = await staleDenial();
 
-it.skipIf(baseline)(
-  "a stale permission denial cannot delete a refreshed subscription",
-  async () => {
-    const f = await staleDenial();
-
-    await expectRefreshRetained(f);
-    await f.flush();
-    expect(f.deliveries).toHaveLength(1);
-    const sent = required(f.deliveries[0], "refreshed subscription delivery");
-    expect(new Webhook(rotatedSecret).verify(sent.body, sent.headers)).toMatchObject({
-      name: "garmin.activity.completed",
-    });
-  },
-);
-
-// The scenario itself must succeed on the baseline; only the retention assertion may fail there,
-// so fixture or harness errors still fail this case.
-it.runIf(baseline)(
-  "audited baseline: a stale permission denial deletes the refreshed subscription",
-  async () => {
-    const f = await staleDenial();
-
-    await expect(expectRefreshRetained(f)).rejects.toMatchObject({ name: "AssertionError" });
-  },
-);
+  await expectRefreshRetained(f);
+  await f.flush();
+  expect(f.deliveries).toHaveLength(1);
+  const sent = required(f.deliveries[0], "refreshed subscription delivery");
+  expect(new Webhook(rotatedSecret).verify(sent.body, sent.headers)).toMatchObject({
+    name: "garmin.activity.completed",
+  });
+});

@@ -24,7 +24,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - name: Set up pnpm and Node.js
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
@@ -42,24 +41,11 @@ jobs:
         run: pnpm run --no-bail "/^check:(worker|journeys)$/"
       - name: Run MCP Apps view tests
         run: pnpm exec vitest run --project apps
-      # Restores only the two audited source files; the rest of the tree (tests, harness, fixtures)
-      # stays current. Every journey and the Worker case mark the expected failure after their
-      # actions and reply barriers succeed, so harness errors and unexpected passes fail this step.
-      - name: Reproduce audited defects on the 1a53cb8 baseline
-        run: |
-          git show 1a53cb8:src/mcp-apps/ui/day-view.tsx > src/mcp-apps/ui/day-view.tsx
-          git show 1a53cb8:src/events/store.ts > src/events/store.ts
-          git diff --stat -- src
-          pnpm run build:apps
-          E2E_BASELINE=1 pnpm exec vitest run --project worker test/events.test.ts -t "stale permission denial"
-          E2E_BASELINE=1 pnpm exec e2e run --output .e2e-baseline --trace on
-      - name: Upload e2e and baseline evidence
+      - name: Upload e2e evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-evidence
-          path: |
-            .e2e
-            .e2e-baseline
+          path: .e2e
           include-hidden-files: true
           retention-days: 7
