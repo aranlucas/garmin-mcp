@@ -3,6 +3,7 @@ allowBuilds:
   workerd: false
 # Development-tool transitive pins lag security fixes. Scope overrides to the affected versions.
 overrides:
+  "ws@>=8.0.0 <8.23.2": "^8.23.2"
   js-yaml@4.2.0: 4.3.2
   zod@4.6.5: 4.6.7
   undici@7.29.1: 7.30.1
