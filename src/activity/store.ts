@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ActivityFileNotification, FitDetails } from "./files";
 
 const FILE_WINDOW = 24 * 60 * 60 * 1000;
@@ -29,18 +30,49 @@ export class ActivityFiles {
     sql.exec(
       "CREATE TABLE IF NOT EXISTS activity_file_chunks (activity_id TEXT NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(activity_id,part))",
     );
+    // SHA-256 digests of accepted callback URLs, never the URLs: a repeat stays recognizable after claim or expiry.
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS activity_file_digests (activity_id TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(activity_id,digest))",
+    );
   }
 
   ingest(file: ActivityFileNotification) {
+    const callback = file.fileType === "FIT" ? file.callbackURL : null;
+    const digest = callback ? createHash("sha256").update(callback).digest("hex") : null;
+
     // Duplicate delivery must neither extend token lifetime nor consume a one-use URL twice.
-    this.sql.exec(
-      "INSERT OR IGNORE INTO activity_files VALUES (?,?,?,?,?,?,NULL)",
-      file.activityId,
-      file.summaryId,
-      file.fileType === "FIT" ? file.callbackURL : null,
-      Date.now() + FILE_WINDOW,
-      file.fileType === "FIT" ? "pending" : "unsupported_file_type",
-      crypto.randomUUID(),
+    if (digest && this.accepted(file.activityId, digest)) {
+      return;
+    }
+
+    // A new FIT callback replaces only an expired or failed record: Garmin's manual resend is its only recovery.
+    const stored =
+      this.sql
+        .exec(
+          "INSERT INTO activity_files VALUES (?,?,?,?,?,?,NULL) ON CONFLICT(activity_id) DO UPDATE SET summary_id=excluded.summary_id,callback=excluded.callback,expires_at=excluded.expires_at,state=excluded.state,version=excluded.version,data=NULL WHERE excluded.callback IS NOT NULL AND activity_files.callback IS NULL AND activity_files.data IS NULL AND activity_files.state IN ('expired','download_failed') RETURNING activity_id",
+          file.activityId,
+          file.summaryId,
+          callback,
+          Date.now() + FILE_WINDOW,
+          callback ? "pending" : "unsupported_file_type",
+          crypto.randomUUID(),
+        )
+        .toArray().length > 0;
+
+    if (stored && digest) {
+      this.sql.exec("INSERT INTO activity_file_digests VALUES (?,?)", file.activityId, digest);
+    }
+  }
+
+  private accepted(activityId: string, digest: string) {
+    return (
+      this.sql
+        .exec(
+          "SELECT 1 FROM activity_file_digests WHERE activity_id=? AND digest=?",
+          activityId,
+          digest,
+        )
+        .toArray().length > 0
     );
   }
 
@@ -172,6 +204,7 @@ export class ActivityFiles {
 
   clear() {
     this.sql.exec("DELETE FROM activity_file_chunks");
+    this.sql.exec("DELETE FROM activity_file_digests");
     this.sql.exec("DELETE FROM activity_files");
   }
 }

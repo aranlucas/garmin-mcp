@@ -3,7 +3,7 @@ import { Encoder, type FileIdMesg, type SetMesg } from "@garmin/fitsdk";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { createServer } from "../src/mcp";
 import { receivePush } from "../src/push/handler";
 import { userStore } from "../src/push/store";
@@ -37,6 +37,10 @@ const fileNotification = (userId: string) => ({
     "https://apis.garmin.com/wellness-api/rest/activityFile?id=opaque-file-id&token=private-file-token",
 });
 
+/** Garmin's manual resend announces the same activity with a fresh one-use URL. */
+const RESENT_CALLBACK_URL =
+  "https://apis.garmin.com/wellness-api/rest/activityFile?id=opaque-file-id&token=resent-file-token";
+
 function pushFiles(userId: string, override = {}) {
   return receivePush(
     new Request("https://delivery.example/push", {
@@ -49,7 +53,14 @@ function pushFiles(userId: string, override = {}) {
   );
 }
 
-type ConnectOptions = { permissions?: string[]; fileResponse?: () => Response | Promise<Response> };
+type ConnectOptions = {
+  permissions?: string[];
+  fileResponse?: () => Response | Promise<Response>;
+  /** Download URLs the scenario delivers besides the default notification's. */
+  resentURLs?: string[];
+};
+
+type FileRow = { callback: string | null; expires_at: number; state: string; version: string };
 
 type CallbackRow = { callback: string | null };
 
@@ -80,7 +91,9 @@ async function connect(options: ConnectOptions = {}) {
       );
     }
 
-    expect(requestUrl(input)).toBe(fileNotification(id).callbackURL);
+    expect([fileNotification(id).callbackURL, ...(options.resentURLs ?? [])]).toContain(
+      requestUrl(input),
+    );
     expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer private-access");
     expect(init?.redirect).toBe("error");
 
@@ -98,6 +111,20 @@ async function connect(options: ConnectOptions = {}) {
   await client.connect(a);
 
   return { client, store, fetcher, id };
+}
+
+function downloads(fetcher: Mock<typeof fetch>) {
+  return fetcher.mock.calls
+    .map(([input]) => requestUrl(input))
+    .filter((url) => url.includes("activityFile?"));
+}
+
+function fileRow(store: ReturnType<typeof userStore>) {
+  return runInDurableObject(store, (_instance, state) =>
+    state.storage.sql
+      .exec<FileRow>("SELECT callback,expires_at,state,version FROM activity_files")
+      .one(),
+  );
 }
 
 it("automatically enriches activity and summary reads from delivered FIT metadata and caches across eviction", async () => {
@@ -370,6 +397,84 @@ it("expires private callback URLs with the shared alarm without deleting summari
     ),
   ).toBeNull();
 });
+
+it("downloads Garmin's resend of an expired file but never revives the expired URL", async () => {
+  const { client, store, id, fetcher } = await connect({ resentURLs: [RESENT_CALLBACK_URL] });
+  await pushFiles(id);
+  await runInDurableObject(store, (_instance, state) =>
+    state.storage.sql.exec("UPDATE activity_files SET expires_at=0"),
+  );
+  await runDurableObjectAlarm(store);
+  // A repeat of the original notification carries the spent URL, not a resend.
+  await pushFiles(id);
+  expect(
+    (await client.callTool({ name: "get_garmin_activity", arguments: { activityId: 123 } }))
+      .structuredContent,
+  ).toMatchObject({ data: { fit: { availability: "expired" } } });
+
+  expect((await pushFiles(id, { callbackURL: RESENT_CALLBACK_URL })).status).toBe(200);
+
+  const result = await client.callTool({
+    name: "get_garmin_activity",
+    arguments: { activityId: 123 },
+  });
+
+  expect(result.structuredContent).toMatchObject({
+    data: {
+      fit: { availability: "available", sets: [{ repetitions: 8 }, { setType: "rest" }] },
+    },
+  });
+  expect(downloads(fetcher)).toEqual([RESENT_CALLBACK_URL]);
+});
+
+it("downloads Garmin's resend after a failed download and keeps the decoded file afterwards", async () => {
+  const responses = [new Response(null, { status: 410 }), new Response(fit())];
+
+  const { client, id, fetcher } = await connect({
+    resentURLs: [RESENT_CALLBACK_URL],
+    fileResponse: () => responses.shift() ?? new Response(null, { status: 500 }),
+  });
+
+  const read = async () =>
+    (await client.callTool({ name: "get_garmin_activity", arguments: { activityId: 123 } }))
+      .structuredContent;
+
+  await pushFiles(id);
+  expect(await read()).toMatchObject({ data: { fit: { availability: "unavailable" } } });
+  await pushFiles(id, { callbackURL: RESENT_CALLBACK_URL });
+  expect(await read()).toMatchObject({
+    data: {
+      fit: { availability: "available", sets: [{ repetitions: 8 }, { setType: "rest" }] },
+    },
+  });
+  // Decoded data is final: a later notification neither replaces it nor downloads again.
+  await pushFiles(id, {
+    callbackURL:
+      "https://apis.garmin.com/wellness-api/rest/activityFile?id=opaque-file-id&token=later-file-token",
+  });
+  expect(await read()).toMatchObject({ data: { fit: { availability: "available" } } });
+  expect(downloads(fetcher)).toEqual([fileNotification(id).callbackURL, RESENT_CALLBACK_URL]);
+});
+
+it.each(["pending", "downloading"])(
+  "ignores repeated and resent notifications while a file is %s without renewing it",
+  async (current) => {
+    const { store, id } = await connect();
+    await pushFiles(id);
+    await runInDurableObject(store, (_instance, state) =>
+      state.storage.sql.exec(
+        current === "pending"
+          ? "UPDATE activity_files SET expires_at=?"
+          : "UPDATE activity_files SET callback=NULL,state='downloading',expires_at=?",
+        Date.now() + 60_000,
+      ),
+    );
+    const before = await fileRow(store);
+    await pushFiles(id);
+    await pushFiles(id, { callbackURL: RESENT_CALLBACK_URL });
+    expect(await fileRow(store)).toEqual(before);
+  },
+);
 
 it("does not restore data when deleted during a file download", async () => {
   const download = new TransformStream<Uint8Array, Uint8Array>();
