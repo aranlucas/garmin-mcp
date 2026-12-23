@@ -27,7 +27,7 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           pr=$(gh pr list --head "$HEAD_BRANCH" --state open --json number,author,headRefOid \
-            --jq ".[] | select(.author.login == \"dependabot[bot]\" and .headRefOid == \"$HEAD_SHA\") | .number")
+            --jq ".[] | select(.author.login == \"app/dependabot\" and .headRefOid == \"$HEAD_SHA\") | .number")
           if [ -z "$pr" ]; then
             echo "No open Dependabot PR at $HEAD_SHA; nothing to merge."
             exit 0
