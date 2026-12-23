@@ -52,18 +52,20 @@ const sdk = (baseUrl: string | boolean = true): Plugins => [
   "@hey-api/sdk",
 ];
 
+const root = process.env.GARMIN_API_OUTPUT ?? "../src/garmin-api";
+
 export default defineConfig([
-  job("../docs/garmin-personal-openapi.json", "../src/garmin-api/personal"),
+  job("../docs/garmin-personal-openapi.json", `${root}/personal`),
   // Downloaded from https://apis.garmin.com/tools/apiDocs/training-api-workouts.
   // Its server URL ends in /workout, but its paths (/workout, /schedule) are relative to /training-api.
   job(
     "../docs/garmin-training-openapi.json",
-    "../src/garmin-api/training",
+    `${root}/training`,
     sdk("https://apis.garmin.com/training-api"),
   ),
   // Downloaded from https://apis.garmin.com/tools/apiDocs/user-api.
-  job("../docs/garmin-user-openapi.json", "../src/garmin-api/user", sdk()),
+  job("../docs/garmin-user-openapi.json", `${root}/user`, sdk()),
   // Downloaded from https://apis.garmin.com/tools/apiDocs/wellness-api.
   // Wellness summaries arrive by push. Keep the reference schemas for fixtures.
-  job("../docs/garmin-wellness-openapi.json", "../src/garmin-api/wellness"),
+  job("../docs/garmin-wellness-openapi.json", `${root}/wellness`),
 ]);

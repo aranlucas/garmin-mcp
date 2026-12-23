@@ -29,24 +29,10 @@ jobs:
         with:
           cache: true
           require-lockfile: true
-      - name: Check generated Garmin API client
-        run: |
-          pnpm --filter garmin-api-codegen build
-          pnpm --filter garmin-api-codegen test
-          test "$(find src/garmin-api/wellness -type f)" = src/garmin-api/wellness/zod.gen.ts
-          git diff --exit-code -- src/garmin-api
-          untracked=$(git ls-files --others --exclude-standard -- src/garmin-api)
-          if [ -n "$untracked" ]; then
-            echo "Untracked generated files:"
-            echo "$untracked"
-            exit 1
-          fi
-      - name: Build
-        run: pnpm run build
-      - name: Run Worker checks and deterministic MCP Apps journeys
-        run: pnpm run --no-bail "/^check:(worker|journeys)$/"
-      - name: Run MCP Apps view tests
-        run: pnpm exec vitest run --project apps
+      - name: Install Chromium
+        run: pnpm run install:chromium
+      - name: Run local checks
+        run: pnpm check
       - name: Upload e2e evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

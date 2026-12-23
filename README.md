@@ -123,17 +123,16 @@ Use Garmin's API Configuration Tool to enable Health, Activity, and Training. Co
 ## Local development
 
 ```sh
-pnpm install
-pnpm dev
+pnpm install --frozen-lockfile
+pnpm run install:chromium
 pnpm check
-pnpm build
 ```
 
-`pnpm check` runs Worker type generation, TypeScript, Oxlint, formatting, and local Worker tests with fake secrets and mocked provider responses. `pnpm test:apps` renders the MCP Apps views in Playwright Chromium (`pnpm run install:chromium` on a fresh Linux machine). The deterministic journeys (`pnpm exec e2e run` after `pnpm build:apps`) reuse the same headless shell. CI checks API generation and runs `pnpm build` once so the Worker checks, deterministic journeys and browser view tests use the same app bundle. These local checks do not establish live Garmin or host behavior.
+Install Chromium once on a fresh machine. The installer also installs Linux system dependencies and may require root. `pnpm check` runs the same checks as [CI](.github/workflows/ci.yml). It verifies API generation in a temporary directory, builds the apps and Worker, runs Worker type generation, TypeScript, Oxlint, formatting and Worker tests, then runs Chromium view tests and deterministic journeys. Journeys write evidence to `.e2e/`. These checks use fake credentials and mocked providers. They do not verify live Garmin or MCP host behavior.
 
-To run the complete CI job locally, run `pnpm install --frozen-lockfile`, then execute the shell steps in [CI](.github/workflows/ci.yml) in order. The journeys write evidence to `.e2e/`.
+Use `pnpm dev` for local development or `pnpm test:apps` for the browser views alone.
 
-The checked-in `docs/garmin-*-openapi.json` files are API-generation inputs. Regenerate with `pnpm generate:api`; CI runs `pnpm --filter garmin-api-codegen build`, `pnpm --filter garmin-api-codegen test` and checks for modified, deleted or untracked files under `src/garmin-api`. The generator uses a separate TypeScript 6 workspace for its compiler API dependency. The Personal snapshot comes from Garmin's [Personal Swagger page](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/); other snapshot origins and generation choices are recorded in [the generator config](codegen/openapi-ts.config.ts). Training's spec declares no required fields and gives an incorrect base URL for its paths, so the client retains explicit response validation and the config overrides its base URL.
+The checked-in `docs/garmin-*-openapi.json` files are API-generation inputs. Regenerate with `pnpm generate:api`; `pnpm --filter garmin-api-codegen test` checks schema behavior and detects changed, missing or extra files under `src/garmin-api`. The generator uses a separate TypeScript 6 workspace for its compiler API dependency. The Personal snapshot comes from Garmin's [Personal Swagger page](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/); other snapshot origins and generation choices are recorded in [the generator config](codegen/openapi-ts.config.ts). Training's spec declares no required fields and gives an incorrect base URL for its paths, so the client retains explicit response validation and the config overrides its base URL.
 
 The Training and User snapshots generate HTTP SDKs for outgoing requests. The
 Wellness snapshot generates reference schemas for fixtures. Live Wellness

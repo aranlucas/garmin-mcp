@@ -25,3 +25,8 @@ Before hand-writing general-purpose code, use a well-maintained library: activel
 - Protect contracts, not incidental internal structure.
 - Distinguish temporary development scaffolding from checks worth maintaining.
 - Never delete or weaken a failing test just to make the suite pass.
+
+## Local verification
+
+After `pnpm install --frozen-lockfile` and one-time `pnpm run install:chromium` (may require root on Linux), run `pnpm check` for the full CI suite (about a minute).
+It checks generated API files, builds, types, lint, formatting, Worker tests, Chromium views and journeys. It skips live services, real accounts, host integration and deployment.
