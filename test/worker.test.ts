@@ -711,18 +711,25 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
   function eventRequest(
     method: string,
     params: Record<string, z.infer<ReturnType<typeof z.json>>>,
+    name: string | undefined,
   ) {
+    const headers = new Headers({
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": "2026-07-28",
+      "Mcp-Method": method,
+    });
+
+    if (name !== undefined) {
+      headers.set("Mcp-Name", name);
+    }
+
     return send(
       "/mcp",
       {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-          Accept: "application/json, text/event-stream",
-          "MCP-Protocol-Version": "2026-07-28",
-          "Mcp-Method": method,
-        },
+        headers,
         body: JSON.stringify({
           jsonrpc: "2.0",
           id: 1,
@@ -751,7 +758,19 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
     cursor: null,
   };
 
-  const subscription = await eventRequest("events/subscribe", params);
+  for (const name of [undefined, "garmin.sleep.available"]) {
+    const rejected = await eventRequest("events/subscribe", params, name);
+    expect(rejected.status).toBe(400);
+    expect(verifications).toBe(0);
+  }
+
+  expect(
+    await runInDurableObject(store, (_instance, context) =>
+      context.storage.sql.exec("SELECT id FROM event_subscriptions").toArray(),
+    ),
+  ).toEqual([]);
+
+  const subscription = await eventRequest("events/subscribe", params, params.name);
 
   const parsed = z
     .object({
@@ -766,7 +785,7 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
 
   expect(subscription.status).toBe(200);
   expect(verifications).toBe(1);
-  const refresh = await eventRequest("events/subscribe", params);
+  const refresh = await eventRequest("events/subscribe", params, params.name);
   expect(await refresh.json()).toMatchObject({
     result: { id: parsed.result.id, cursor: null, truncated: false },
   });
@@ -795,6 +814,18 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
 
   await push("http-run", "RUNNING");
   await push("http-ride", "CYCLING");
+
+  const unsubscribe = {
+    name: params.name,
+    arguments: params.arguments,
+    delivery: { mode: "webhook", url: callback },
+  };
+
+  for (const name of [undefined, "garmin.sleep.available"]) {
+    const rejected = await eventRequest("events/unsubscribe", unsubscribe, name);
+    expect(rejected.status).toBe(400);
+  }
+
   await runInDurableObject(store, (_instance, context) =>
     context.storage.sql.exec("UPDATE event_deliveries SET next_at=0").toArray(),
   );
@@ -802,19 +833,19 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
   expect(delivered).toHaveLength(1);
   expect(delivered[0]).toMatchObject({ data: { summaryId: "http-run" } });
 
-  const stopped = await eventRequest("events/unsubscribe", {
-    name: params.name,
-    arguments: params.arguments,
-    delivery: { mode: "webhook", url: callback },
-  });
+  const stopped = await eventRequest("events/unsubscribe", unsubscribe, params.name);
 
   expect(await stopped.json()).toMatchObject({ result: {} });
 
-  const repeated = await eventRequest("events/unsubscribe", {
-    name: params.name,
-    arguments: params.arguments,
-    delivery: { url: callback },
-  });
+  const repeated = await eventRequest(
+    "events/unsubscribe",
+    {
+      name: params.name,
+      arguments: params.arguments,
+      delivery: { url: callback },
+    },
+    params.name,
+  );
 
   expect(await repeated.json()).toMatchObject({ result: {} });
   await push("after-unsubscribe", "RUNNING");

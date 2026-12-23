@@ -21,6 +21,8 @@ Refresh the connector's catalog in an event-capable client. For example:
 
 The client supplies the callback URL and signing secret through `events/subscribe`. Users do not need to copy secrets into chat. The client must support the advertised delivery mode. ChatGPT's documented integration requires MCP `2026-07-28` in Work cloud chats or dots; general MCP tool support alone does not establish Events support.
 
+For MCP `2026-07-28` over HTTP, send `Mcp-Method` matching the JSON-RPC method. For `events/subscribe` (including refresh) and `events/unsubscribe`, also send `Mcp-Name` matching `params.name`, for example `Mcp-Name: garmin.activity.completed`. The TypeScript SDK 2.6.0 HTTP client sets these headers automatically. A missing or mismatched event name header returns HTTP 400 before subscription handling. Omit `Mcp-Name` for discovery and listing.
+
 The SDK advertises `capabilities.events` through `server/discover` and registers:
 
 - `events/list`: discover only categories currently shared with Garmin MCP.
