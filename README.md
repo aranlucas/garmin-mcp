@@ -144,6 +144,8 @@ inbound validation rules.
 
 `pnpm deploy` builds and deploys the Worker; `pnpm smoke` checks the deployed service. `pnpm inspector` connects to the deployed `/mcp` and requires Auth sign-in. These commands access live services and are separate from local verification.
 
+Vitest skips each live suite unless its settings file variable below is set. Smoke requires `GARMIN_SMOKE=1`, which `pnpm smoke` sets for you. Use `pnpm test:watch` to watch only Worker tests.
+
 Workout and schedule mutations are tested with mocked Garmin responses in the Worker suite. Do not create workouts or calendar entries in a real Garmin account for testing. The former `training-live` lifecycle test was removed after deleted fixtures left broken cards in Garmin Connect's home-page summaries. Use the read-only `exchange-live` test below for live Training API verification.
 
 To verify real Auth token exchange and a read-only Garmin API call through the deployed MCP, provision a temporary confidential client in Auth with `client_secret_basic`, `authorization_code` and `urn:ietf:params:oauth:grant-type:token-exchange` grants, the Garmin MCP resource, and `garmin:access` scope. Complete PKCE and consent with that client. Save `base`, `issuer`, `clientId`, `clientSecret`, and the resulting `subjectToken` in a private JSON file outside the repository. Request no refresh grant; the access token expires within 15 minutes.
