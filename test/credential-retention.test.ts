@@ -549,6 +549,7 @@ it("an intervening foreground claim prevents the alarm from consuming the URL", 
 });
 
 it("repeated null authorization exhausts only the event job and preserves the subscription", async () => {
+  deferAutomaticAlarms();
   const f = await fixture();
   await broker.setReplies(f.id, [null]);
 
