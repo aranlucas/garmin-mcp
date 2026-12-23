@@ -482,7 +482,9 @@ export function DayView({ tool }: ViewProps) {
               type="button"
               className="button icon"
               aria-label="Previous day"
-              onClick={() => void goTo(shiftDate(date, -1))}
+              onClick={() => {
+                goTo(shiftDate(date, -1)).catch(reportError);
+              }}
             >
               ‹
             </button>
@@ -491,7 +493,9 @@ export function DayView({ tool }: ViewProps) {
               className="button icon"
               aria-label="Next day"
               disabled={date >= today(context.timeZone)}
-              onClick={() => void goTo(shiftDate(date, 1))}
+              onClick={() => {
+                goTo(shiftDate(date, 1)).catch(reportError);
+              }}
             >
               ›
             </button>
@@ -499,7 +503,12 @@ export function DayView({ tool }: ViewProps) {
         )}
       </header>
       {loaded.state === "ready" ? (
-        <DayPanel data={loaded.data} onOpen={(id) => void open(id)} />
+        <DayPanel
+          data={loaded.data}
+          onOpen={(id) => {
+            open(id).catch(reportError);
+          }}
+        />
       ) : (
         <Status loaded={loaded} what="day" />
       )}
