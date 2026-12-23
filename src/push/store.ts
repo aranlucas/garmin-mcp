@@ -25,6 +25,9 @@ type ValueRow = { value: number };
 
 type TypeRow = { type: SummaryType };
 
+export const activityLookupSql =
+  "SELECT type,data FROM summaries WHERE type IN ('activities','manuallyUpdatedActivities','activityDetails') AND CAST(json_extract(data,'$.activityId') AS TEXT)=? ORDER BY received_at DESC";
+
 type ActivitySummaryRow = DataRow & { type: string };
 
 type ActivityOwner = { subject: string; garmin_id: string };
@@ -52,6 +55,9 @@ export class GarminUserData extends DurableObject<Env> {
     );
     this.ctx.storage.sql.exec(
       "CREATE INDEX IF NOT EXISTS summaries_start ON summaries(type,start_time)",
+    );
+    this.ctx.storage.sql.exec(
+      "CREATE INDEX IF NOT EXISTS summaries_activity ON summaries(CAST(json_extract(data,'$.activityId') AS TEXT)) WHERE type IN ('activities','manuallyUpdatedActivities','activityDetails')",
     );
     this.files = new ActivityFiles(this.ctx.storage.sql);
     this.ctx.storage.sql.exec(
@@ -183,10 +189,7 @@ export class GarminUserData extends DurableObject<Env> {
   }
   getActivity(activityId: string) {
     const rows = this.ctx.storage.sql
-      .exec<ActivitySummaryRow>(
-        "SELECT type,data FROM summaries WHERE type IN ('activities','manuallyUpdatedActivities','activityDetails') AND CAST(json_extract(data,'$.activityId') AS TEXT)=? ORDER BY received_at DESC",
-        activityId,
-      )
+      .exec<ActivitySummaryRow>(activityLookupSql, activityId)
       .toArray();
 
     const activity = rows.find((row) => row.type !== "activityDetails");

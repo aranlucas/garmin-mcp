@@ -6,7 +6,7 @@ import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "c
 import { expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { createServer } from "../src/mcp";
 import { receivePush } from "../src/push/handler";
-import { userStore } from "../src/push/store";
+import { activityLookupSql, userStore } from "../src/push/store";
 import { requestUrl, recordedFitFixture } from "./support";
 import { MAX_FIT_BYTES } from "../src/activity/fit";
 
@@ -530,4 +530,21 @@ it("does not consume a file twice during concurrent reads", async () => {
   expect(
     fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("activityFile?")),
   ).toHaveLength(1);
+});
+
+type QueryPlanRow = { detail: string };
+
+it("looks up activity summaries by indexed activity ID", async () => {
+  const store = userStore(env, crypto.randomUUID());
+
+  const plan = await runInDurableObject(store, (_instance, state) =>
+    state.storage.sql
+      .exec<QueryPlanRow>(`EXPLAIN QUERY PLAN ${activityLookupSql}`, "123")
+      .toArray()
+      .map((row) => row.detail)
+      .join("\n"),
+  );
+
+  expect(plan).toContain("summaries_activity");
+  expect(plan).not.toContain("SCAN summaries");
 });

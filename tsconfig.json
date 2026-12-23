@@ -28,6 +28,7 @@
     "vitest.config.ts",
     "oxfmt.config.ts",
     "codegen/*.ts",
+    "codegen/test/**/*.ts",
     ".cloudflare/types",
     "e2e/**/*.ts",
     "e2e.config.ts"
