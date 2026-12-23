@@ -28,6 +28,9 @@ export class ActivityFiles {
       "CREATE TABLE IF NOT EXISTS activity_files (activity_id TEXT PRIMARY KEY, summary_id TEXT NOT NULL, callback TEXT, expires_at INTEGER NOT NULL, state TEXT NOT NULL, version TEXT NOT NULL, data TEXT)",
     );
     sql.exec(
+      "CREATE INDEX IF NOT EXISTS activity_files_state ON activity_files(state, expires_at)",
+    );
+    sql.exec(
       "CREATE TABLE IF NOT EXISTS activity_file_chunks (activity_id TEXT NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(activity_id,part))",
     );
     // SHA-256 digests of accepted callback URLs, never the URLs: a repeat stays recognizable after claim or expiry.

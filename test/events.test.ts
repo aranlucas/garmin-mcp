@@ -645,7 +645,8 @@ it("does not report queued ingestion when the summary transaction rolls back", a
     }
   });
 
-  expect(failure).toContain("Expected property name");
+  // The activity expression index reads the JSON during the insert.
+  expect(failure).toBe("malformed JSON: SQLITE_ERROR");
   expect(await f.store.get("activities", row.summaryId)).toBeNull();
   expect(await f.count("event_deliveries")).toBe(0);
   expect(logs().filter((record) => record.event === "mcp_event_ingest")).toEqual([]);
