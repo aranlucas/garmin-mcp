@@ -141,6 +141,8 @@ inbound validation rules.
 
 ## Deployment and opt-in live verification
 
+For Cloudflare Workers Builds, set the build command to `pnpm run check:build` and the deploy command to `pnpm exec cf deploy --prebuilt`. The build command verifies API generation, builds the apps and Worker, and runs the Worker checks without Chromium. It produces the deployment bundle, so skip a second Vite build. Local development and GitHub CI use `pnpm check` to run those same steps followed by the Chromium view tests and journeys.
+
 `pnpm run deploy` builds and deploys the Worker; `pnpm smoke` checks the deployed service. `pnpm inspector` connects to the deployed `/mcp` and requires Auth sign-in. These commands access live services and are separate from local verification.
 
 Vitest skips each live suite unless its settings file variable below is set. Smoke requires `GARMIN_SMOKE=1`, which `pnpm smoke` sets for you. Use `pnpm test:watch` to watch only Worker tests.
