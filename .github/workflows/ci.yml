@@ -35,6 +35,12 @@ jobs:
           pnpm --filter garmin-api-codegen test
           test "$(find src/garmin-api/wellness -type f)" = src/garmin-api/wellness/zod.gen.ts
           git diff --exit-code -- src/garmin-api
+          untracked=$(git ls-files --others --exclude-standard -- src/garmin-api)
+          if [ -n "$untracked" ]; then
+            echo "Untracked generated files:"
+            echo "$untracked"
+            exit 1
+          fi
       - name: Build
         run: pnpm run build
       - name: Run Worker checks and deterministic MCP Apps journeys
