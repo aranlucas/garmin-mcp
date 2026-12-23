@@ -1077,3 +1077,22 @@ it("a stale permission denial cannot delete a refreshed subscription", async () 
     name: "garmin.activity.completed",
   });
 });
+
+it("refuses a 51st subscription but renews an existing one at capacity", async () => {
+  const f = await fixture();
+  const first = await f.subscribe();
+
+  // Reuse the verified callback so only the account subscription limit applies.
+  const filtered = (minDurationSeconds: number) => f.params(undefined, { minDurationSeconds });
+
+  for (let duration = 1; duration < 50; duration++) {
+    await f.subscribe(filtered(duration));
+  }
+
+  await expect(f.subscribe(filtered(50))).rejects.toMatchObject({ code: -32013 });
+
+  const renewed = await f.subscribe({ ...f.params(), ttlMs: null });
+
+  expect(renewed.id).toBe(first.id);
+  expect(Date.parse(renewed.refreshBefore)).toBeGreaterThan(Date.parse(first.refreshBefore));
+});
