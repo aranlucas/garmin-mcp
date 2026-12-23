@@ -1,4 +1,5 @@
 /* oxlint-disable no-await-in-loop -- Each invalid token is verified separately to identify the failing policy. */
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
 import type { garminCredential } from "../src/auth";
 import { env } from "cloudflare:workers";
@@ -9,7 +10,7 @@ import {
   runDurableObjectAlarm,
 } from "cloudflare:test";
 import { generateKeyPair, exportJWK, SignJWT } from "jose";
-import { beforeAll, afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { assert, beforeAll, afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { Webhook } from "standardwebhooks";
 import { userStore } from "../src/push/store";
 import worker from "../src/index";
@@ -56,12 +57,33 @@ function bindings(token: z.infer<typeof garminCredential> | null) {
   };
 }
 
-async function send(path: string, init?: RequestInit, config = env) {
+function send(path: string, init?: RequestInit, config = env) {
+  return dispatch(new Request(base + path, init), config);
+}
+
+async function dispatch(request: Request, config: Env) {
   const ctx = createExecutionContext();
-  const response = await worker.fetch(new Request(base + path, init), config, ctx);
+  const response = await worker.fetch(request, config, ctx);
   await waitOnExecutionContext(ctx);
 
   return response;
+}
+
+async function connectClient(handle: (request: Request) => Promise<Response>) {
+  const client = new Client(
+    { name: "event-client", version: "1.0.0" },
+    { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+  );
+
+  onTestFinished(() => client.close());
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", base), {
+      requestInit: { headers: { Authorization: `Bearer ${await jwt()}` } },
+      fetch: (input, init) => handle(new Request(input, init)),
+    }),
+  );
+
+  return client;
 }
 
 function accountRequest(
@@ -340,94 +362,45 @@ it("verifies signed Auth tokens and serves the merged catalog over actual MCP HT
     garminUserId: "garmin-alice",
   });
 
-  const r = await send(
-    "/mcp",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${await jwt()}`,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-    },
-    config,
-  );
+  let discovery: Response | undefined;
 
-  expect(r.status).toBe(200);
-  const text = await r.text();
+  const client = await connectClient(async (request) => {
+    const response = await dispatch(request, config);
+
+    // client.discover() omits resultType and the OpenAI events capability.
+    if (request.headers.get("Mcp-Method") === "server/discover") {
+      discovery = response.clone();
+    }
+
+    return response;
+  });
+
+  const text = JSON.stringify(await client.listTools());
   expect(text).toContain('"create_workout"');
   expect(text).toContain('"list_garmin_summaries"');
   expect(text).not.toContain("private-garmin-token");
   expect(text).not.toContain('"get_profile"');
 
-  const discovered = await send(
-    "/mcp",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${await jwt()}`,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        "MCP-Protocol-Version": "2026-07-28",
-        "Mcp-Method": "server/discover",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 2,
-        method: "server/discover",
-        params: {
-          _meta: {
-            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            "io.modelcontextprotocol/clientInfo": { name: "event-client", version: "1.0.0" },
-            "io.modelcontextprotocol/clientCapabilities": {},
-          },
-        },
-      }),
-    },
-    config,
-  );
+  await client.discover();
+  assert.isDefined(discovery);
+  expect(discovery.status).toBe(200);
 
-  const discoveredText = await discovered.text();
-  expect(discovered.status, discoveredText).toBe(200);
-  expect(discoveredText).toContain('"events":{}');
-  expect(JSON.parse(discoveredText)).toMatchObject({
-    result: {
-      resultType: "complete",
-      supportedVersions: ["2026-07-28"],
-      capabilities: { events: {} },
-    },
+  const result = z.object({
+    result: z.object({
+      resultType: z.literal("complete"),
+      supportedVersions: z.tuple([z.literal("2026-07-28")]),
+      capabilities: z.object({ events: z.strictObject({}) }),
+    }),
   });
 
-  const catalog = await send(
-    "/mcp",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${await jwt()}`,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        "MCP-Protocol-Version": "2026-07-28",
-        "Mcp-Method": "events/list",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 3,
-        method: "events/list",
-        params: {
-          _meta: {
-            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            "io.modelcontextprotocol/clientInfo": { name: "event-client", version: "1.0.0" },
-            "io.modelcontextprotocol/clientCapabilities": {},
-          },
-        },
-      }),
-    },
-    config,
+  result.parse(await discovery.json());
+
+  const catalog = await client.request(
+    { method: "events/list", params: {} },
+    z.looseObject({ events: z.array(z.looseObject({ name: z.string() })) }),
   );
 
-  expect(catalog.status).toBe(200);
-  const catalogText = await catalog.text();
+  const catalogText = JSON.stringify(catalog);
   expect(catalogText).toContain("garmin.activity.completed");
   expect(catalogText).toContain("garmin.sleep.available");
   expect(catalogText).toContain("garmin.health_snapshot.available");
@@ -656,7 +629,6 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
     garminUserId: accountId,
   });
 
-  const token = await jwt();
   onTestFinished(() => store.clear());
 
   vi.stubGlobal(
@@ -708,47 +680,33 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
     }),
   );
 
-  function eventRequest(
-    method: string,
-    params: Record<string, z.infer<ReturnType<typeof z.json>>>,
-    name: string | undefined,
-  ) {
-    const headers = new Headers({
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      "MCP-Protocol-Version": "2026-07-28",
-      "Mcp-Method": method,
-    });
+  let invalidName: string | null | undefined;
 
-    if (name !== undefined) {
-      headers.set("Mcp-Name", name);
+  const statuses: number[] = [];
+
+  const client = await connectClient(async (request) => {
+    const { headers } = request;
+
+    if (invalidName === null) {
+      headers.delete("Mcp-Name");
+    } else if (invalidName !== undefined) {
+      headers.set("Mcp-Name", invalidName);
     }
 
-    return send(
-      "/mcp",
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method,
-          params: {
-            ...params,
-            _meta: {
-              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-              "io.modelcontextprotocol/clientInfo": {
-                name: "openai-profile-fixture",
-                version: "1.0.0",
-              },
-              "io.modelcontextprotocol/clientCapabilities": {},
-            },
-          },
-        }),
-      },
-      config,
-    );
+    const response = await dispatch(request, config);
+    statuses.push(response.status);
+
+    return response;
+  });
+
+  async function expectInvalidNames<T>(request: () => Promise<T>) {
+    for (const name of [null, "garmin.sleep.available"]) {
+      invalidName = name;
+      await expect(request()).rejects.toBeInstanceOf(Error);
+      expect(statuses.pop()).toBe(400);
+    }
+
+    invalidName = undefined;
   }
 
   const params = {
@@ -758,11 +716,19 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
     cursor: null,
   };
 
-  for (const name of [undefined, "garmin.sleep.available"]) {
-    const rejected = await eventRequest("events/subscribe", params, name);
-    expect(rejected.status).toBe(400);
-    expect(verifications).toBe(0);
-  }
+  const subscribe = () =>
+    client.request(
+      { method: "events/subscribe", params },
+      z.object({
+        id: z.string(),
+        refreshBefore: z.iso.datetime(),
+        cursor: z.null(),
+        truncated: z.literal(false),
+      }),
+    );
+
+  await expectInvalidNames(subscribe);
+  expect(verifications).toBe(0);
 
   expect(
     await runInDurableObject(store, (_instance, context) =>
@@ -770,25 +736,10 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
     ),
   ).toEqual([]);
 
-  const subscription = await eventRequest("events/subscribe", params, params.name);
-
-  const parsed = z
-    .object({
-      result: z.object({
-        id: z.string(),
-        refreshBefore: z.iso.datetime(),
-        cursor: z.null(),
-        truncated: z.literal(false),
-      }),
-    })
-    .parse(await subscription.json());
-
-  expect(subscription.status).toBe(200);
+  const subscription = await subscribe();
+  expect(statuses.pop()).toBe(200);
   expect(verifications).toBe(1);
-  const refresh = await eventRequest("events/subscribe", params, params.name);
-  expect(await refresh.json()).toMatchObject({
-    result: { id: parsed.result.id, cursor: null, truncated: false },
-  });
+  expect((await subscribe()).id).toBe(subscription.id);
   expect(verifications).toBe(1);
 
   const push = (summaryId: string, activityType: string) =>
@@ -815,16 +766,22 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
   await push("http-run", "RUNNING");
   await push("http-ride", "CYCLING");
 
-  const unsubscribe = {
-    name: params.name,
-    arguments: params.arguments,
-    delivery: { mode: "webhook", url: callback },
-  };
+  const webhook = { mode: "webhook", url: callback };
 
-  for (const name of [undefined, "garmin.sleep.available"]) {
-    const rejected = await eventRequest("events/unsubscribe", unsubscribe, name);
-    expect(rejected.status).toBe(400);
-  }
+  const unsubscribe = (delivery: typeof webhook | Pick<typeof webhook, "url">) =>
+    client.request(
+      {
+        method: "events/unsubscribe",
+        params: {
+          name: params.name,
+          arguments: params.arguments,
+          delivery,
+        },
+      },
+      z.object({}),
+    );
+
+  await expectInvalidNames(() => unsubscribe(webhook));
 
   await runInDurableObject(store, (_instance, context) =>
     context.storage.sql.exec("UPDATE event_deliveries SET next_at=0").toArray(),
@@ -833,21 +790,8 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
   expect(delivered).toHaveLength(1);
   expect(delivered[0]).toMatchObject({ data: { summaryId: "http-run" } });
 
-  const stopped = await eventRequest("events/unsubscribe", unsubscribe, params.name);
-
-  expect(await stopped.json()).toMatchObject({ result: {} });
-
-  const repeated = await eventRequest(
-    "events/unsubscribe",
-    {
-      name: params.name,
-      arguments: params.arguments,
-      delivery: { url: callback },
-    },
-    params.name,
-  );
-
-  expect(await repeated.json()).toMatchObject({ result: {} });
+  await unsubscribe(webhook);
+  await unsubscribe({ url: callback });
   await push("after-unsubscribe", "RUNNING");
   expect(await runDurableObjectAlarm(store)).toBe(false);
   expect(delivered).toHaveLength(1);
