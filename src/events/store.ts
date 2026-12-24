@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ProtocolError } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { classifyGarminCredential, type AuthBroker } from "../auth";
+import { garminAccess } from "../auth";
 import { TrainingClient } from "../training/client";
 import { logEvent, type DeliveryOutcome, type IngestDiagnostic } from "./diagnostics";
 import type { StoredSummary } from "../push/schemas";
@@ -57,7 +57,14 @@ type DeliveryRow = {
   next_at: number;
 };
 
-type Access = "allowed" | "denied" | "unavailable";
+type Access = "allowed" | "denied" | "not_connected" | "reauth_required" | "unavailable";
+
+const ACCESS_ERRORS = {
+  denied: "Garmin event permission is unavailable. Reconnect Garmin.",
+  not_connected: "Garmin is not linked. Link Garmin in Auth.",
+  reauth_required: "Garmin needs to be reconnected. Reconnect Garmin in Auth.",
+  unavailable: "Garmin event authorization is temporarily unavailable.",
+} as const satisfies Record<Exclude<Access, "allowed">, string>;
 
 type EpochRow = { epoch: number };
 
@@ -131,17 +138,10 @@ export class GarminEvents {
     }
 
     try {
-      // SAFETY: AUTH is the private GarminTokens entrypoint; validate every RPC reply.
-      const broker = this.env.AUTH as AuthBroker;
+      const access = await garminAccess(this.env, owner.subject, owner.garminUserId);
 
-      const access = classifyGarminCredential(
-        await broker.accessToken(owner.subject),
-        owner.garminUserId,
-        Date.now(),
-      );
-
-      if (access.status !== "allowed") {
-        return access.status === "mismatch" ? "denied" : "unavailable";
+      if (access.status !== "linked") {
+        return access.status === "mismatch" ? "denied" : access.status;
       }
 
       const permissions = await new TrainingClient(access.credential.accessToken).getPermissions();
@@ -160,10 +160,8 @@ export class GarminEvents {
 
     if (access !== "allowed") {
       throw new ProtocolError(
-        access === "denied" ? eventCodes.forbidden : -32603,
-        access === "denied"
-          ? "Garmin event permission is unavailable. Reconnect Garmin."
-          : "Garmin event authorization is temporarily unavailable.",
+        access === "unavailable" ? -32603 : eventCodes.forbidden,
+        ACCESS_ERRORS[access],
       );
     }
   }
@@ -665,8 +663,10 @@ export class GarminEvents {
       return;
     }
 
-    if (access === "unavailable") {
-      this.retry(job, "authorization_unavailable");
+    // A missing or stale link keeps the subscription too: the user may reconnect, and only an
+    // explicit disconnect or permission change deletes. The delivery still expires on its own.
+    if (access !== "allowed") {
+      this.retry(job, access === "unavailable" ? "authorization_unavailable" : access);
 
       return;
     }

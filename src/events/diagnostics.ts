@@ -24,6 +24,8 @@ export type DeliveryOutcome =
   | "http_5xx"
   | "transport_error"
   | "authorization_unavailable"
+  | "not_connected"
+  | "reauth_required"
   | "subscription_changed"
   | "subscription_unavailable"
   | "access_revoked"

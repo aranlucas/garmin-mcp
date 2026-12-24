@@ -1,7 +1,7 @@
 import { oauthProviderResourceClient } from "@better-auth/oauth-provider/resource-client";
 import { isAPIError } from "better-auth/api";
 import { createAuthClient } from "better-auth/client";
-import { parseAccessTokenAuthorization } from "better-auth/oauth2";
+import { encodeBasicCredentials, parseAccessTokenAuthorization } from "better-auth/oauth2";
 import { env as workerEnv } from "cloudflare:workers";
 import { z } from "zod";
 
@@ -83,34 +83,82 @@ export const garminCredential = z.object({
 
 export type GarminCredential = z.infer<typeof garminCredential>;
 
-type CredentialAccess =
-  | { status: "allowed"; credential: GarminCredential }
-  | { status: "unavailable" | "mismatch" };
+/**
+ * Auth's answer about one user's Garmin link. Only the exact replies below say anything about the
+ * link; everything else is `unavailable`. None of them proves that consent was withdrawn, so no
+ * status here may delete retained data.
+ */
+export type GarminLink =
+  | { status: "linked"; credential: GarminCredential }
+  | { status: "not_connected" | "reauth_required" | "unavailable" };
 
-/** A null/invalid/expired broker reply denies access but does not prove consent withdrawal. */
-export function classifyGarminCredential(
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- This is the RPC parsing boundary; Zod validates unknown replies before use.
-  value: unknown,
-  garminUserId: string,
-  now: number,
-): CredentialAccess {
-  const parsed = garminCredential.safeParse(value);
+type CredentialAccess = GarminLink | { status: "mismatch" };
 
-  if (!parsed.success || parsed.data.expiresAt <= now) {
-    return { status: "unavailable" };
-  }
+const linkProblem = z.object({ error: z.enum(["not_connected", "reauth_required"]) });
 
-  if (parsed.data.garminUserId !== garminUserId) {
-    return { status: "mismatch" };
-  }
+/** Auth refreshes the Garmin token inside this request, so allow for a slow provider. */
+const TOKEN_TIMEOUT_MS = 20_000;
 
-  return { status: "allowed", credential: parsed.data };
+function unavailable(reason: number | "request_failed" | "invalid_reply"): GarminLink {
+  // A steady 401 or 403 means this Worker's machine client is wrong, not that users unlinked.
+  // oxlint-disable-next-line no-console -- Workers Logs receives only this fixed event and reason.
+  console.warn(JSON.stringify({ event: "garmin_credential_unavailable", reason }));
+
+  return { status: "unavailable" };
 }
 
-// cf infers external service bindings as Fetcher; the private RPC contract is validated at this boundary.
-export interface AuthBroker extends Fetcher {
-  /** Auth returns null for both absent links and temporary refresh failures; never infer revocation. */
-  accessToken(userId: string): Promise<GarminCredential | null>;
+/** Ask Auth for the user's Garmin access token, as this Worker's own machine client. */
+export async function garminLink(env: Env, userId: string): Promise<GarminLink> {
+  try {
+    const response = await fetch(`${env.AUTH_ISSUER}/garmin/gateway/token`, {
+      method: "POST",
+      headers: {
+        Authorization: encodeBasicCredentials(
+          env.GARMIN_GATEWAY_CLIENT_ID,
+          env.GARMIN_GATEWAY_CLIENT_SECRET,
+        ),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ userId }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
+    });
+
+    if (response.status !== 200 && response.status !== 409) {
+      await response.body?.cancel();
+
+      return unavailable(response.status);
+    }
+
+    const reply = await response.json();
+
+    if (response.status === 409) {
+      const problem = linkProblem.safeParse(reply);
+
+      return problem.success ? { status: problem.data.error } : unavailable("invalid_reply");
+    }
+
+    const credential = garminCredential.safeParse(reply);
+
+    return credential.success && credential.data.expiresAt > Date.now()
+      ? { status: "linked", credential: credential.data }
+      : unavailable("invalid_reply");
+  } catch {
+    return unavailable("request_failed");
+  }
+}
+
+/** The link, but only when it is still the Garmin account whose data is stored. */
+export async function garminAccess(
+  env: Env,
+  userId: string,
+  garminUserId: string,
+): Promise<CredentialAccess> {
+  const link = await garminLink(env, userId);
+
+  return link.status === "linked" && link.credential.garminUserId !== garminUserId
+    ? { status: "mismatch" }
+    : link;
 }
 
 export type AppBindings = { Bindings: Env; Variables: { parsedBody: unknown } };

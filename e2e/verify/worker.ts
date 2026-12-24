@@ -1,5 +1,5 @@
-// The real Worker with its two external boundaries stubbed: Garmin's API and Auth's token broker.
-import { env, WorkerEntrypoint } from "cloudflare:workers";
+// The real Worker with Garmin's API stubbed. local-issuer.ts stands in for Auth.
+import { env } from "cloudflare:workers";
 
 export * from "../../src/index";
 
@@ -43,9 +43,3 @@ globalThis.fetch = (input, init) => {
     Response.json({ error: `verify stub: no fixture for ${url.pathname}` }, { status: 502 }),
   );
 };
-
-export class GarminTokens extends WorkerEntrypoint {
-  accessToken(subject: string) {
-    return { accessToken: "fixture", expiresAt: Date.now() + 3_600_000, garminUserId: subject };
-  }
-}

@@ -5,13 +5,7 @@ import { createMcpHonoApp } from "@modelcontextprotocol/hono";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Hono } from "hono";
 import { jsxRenderer } from "hono/jsx-renderer";
-import {
-  authenticate,
-  garminCredential,
-  GARMIN_SCOPE,
-  type AuthBroker,
-  type AppBindings,
-} from "./auth";
+import { authenticate, garminLink, GARMIN_SCOPE, type AppBindings, type GarminLink } from "./auth";
 import { receivePush, purgeUser } from "./push/handler";
 import { userStore } from "./push/store";
 import { createServer } from "./mcp";
@@ -75,6 +69,24 @@ site.get("/training/privacy", (c) => c.redirect("/privacy", 308));
 
 site.post("/garmin/disconnect", (c) => purgeUser(c.req.raw, c.env));
 
+type LinkError = { status: 409 | 503; error: string };
+
+/** What an MCP client is told. No 401: its own token is valid, so signing in again would not help. */
+const LINK_ERRORS = {
+  not_connected: {
+    status: 409,
+    error: "Garmin is not linked. Link Garmin in Auth, then try again.",
+  },
+  reauth_required: {
+    status: 409,
+    error: "Garmin needs to be reconnected. Reconnect Garmin in Auth, then try again.",
+  },
+  unavailable: {
+    status: 503,
+    error: "Garmin access could not be checked. Your Garmin link is unchanged. Retry shortly.",
+  },
+} as const satisfies Record<Exclude<GarminLink["status"], "linked">, LinkError>;
+
 site.all("/mcp", async (c) => {
   const auth = await authenticate(c.req.raw, c.env);
 
@@ -83,22 +95,15 @@ site.all("/mcp", async (c) => {
   }
 
   const { userId } = auth;
-  // SAFETY: AUTH is the private GarminTokens Worker entrypoint; its reply is schema-checked below.
-  const broker = c.env.AUTH as AuthBroker;
-  const credential = garminCredential.safeParse(await broker.accessToken(userId));
+  const link = await garminLink(c.env, userId);
 
-  if (!credential.success || credential.data.expiresAt <= Date.now()) {
-    return c.json(
-      {
-        error:
-          "Garmin access is unavailable. Retry shortly. If Garmin is disconnected, reconnect it in Auth.",
-      },
-      503,
-      { "Cache-Control": "no-store" },
-    );
+  if (link.status !== "linked") {
+    const { status, error } = LINK_ERRORS[link.status];
+
+    return c.json({ code: link.status, error }, status, { "Cache-Control": "no-store" });
   }
 
-  const { accessToken, garminUserId } = credential.data;
+  const { accessToken, garminUserId } = link.credential;
   const store = userStore(c.env, garminUserId);
   await store.bindActivityOwner(userId, garminUserId);
 

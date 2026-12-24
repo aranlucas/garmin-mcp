@@ -28,7 +28,7 @@ export default defineConfig({
             ...loaded.worker.env,
             PUBLIC_URL: { type: "text", value: env.PORTLESS_URL },
             AUTH_ISSUER: { type: "text", value: `${env.LOOPBACK}/api/auth` },
-            AUTH: { type: "worker", worker: "garmin-mcp", exportName: "GarminTokens" },
+            GARMIN_GATEWAY_CLIENT_SECRET: { type: "text", value: "verify-only+client/secret=" },
             GARMIN_PUSH_TOKEN: { type: "text", value: "verify-only-push-credential-0123456789" },
           },
         },

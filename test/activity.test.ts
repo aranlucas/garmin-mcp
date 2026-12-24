@@ -1,3 +1,4 @@
+import { stubFetch } from "./auth-gateway";
 import { z } from "zod";
 import { Encoder, type FileIdMesg, type HrvMesg, type SetMesg } from "@garmin/fitsdk";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -195,7 +196,7 @@ it("downloads and decodes automatically in the account alarm before any activity
     );
   });
 
-  vi.stubGlobal("fetch", backgroundFetch);
+  stubFetch(backgroundFetch);
   onTestFinished(() => {
     vi.unstubAllGlobals();
   });
