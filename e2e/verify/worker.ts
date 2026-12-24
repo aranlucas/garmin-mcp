@@ -23,7 +23,7 @@ function loopbackUrl(url: URL) {
 globalThis.fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
 
-  if (url.hostname === "127.0.0.1") {
+  if (url.origin === loopback) {
     return realFetch(input, init);
   }
 
