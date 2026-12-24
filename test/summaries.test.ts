@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createServer } from "../src/mcp";
 import { userStore } from "../src/push/store";
-import { requestUrl, resultText } from "./support";
+import { requestUrl } from "./support";
 import { receivePush } from "../src/push/handler";
 import { summaryType } from "../src/push/schemas";
 import { z } from "zod";
@@ -161,77 +161,161 @@ it("gathers every day category with health measurements and lightweight activity
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it("replaces intraday samples in day and list text with counts, keeping other measurements", async () => {
+it("keeps intraday samples out of day and list results and serves them by metric", async () => {
   const { client, store } = await connect(crypto.randomUUID(), ["HEALTH_EXPORT"]);
   const date = "2026-10-23";
 
   // Field names from docs/garmin-wellness-openapi.json.
-  const samples = {
-    dailies: { timeOffsetHeartRateSamples: { 15: 75, 30: 76 } },
-    stressDetails: {
-      timeOffsetStressLevelValues: { 0: 18, 180: 51 },
-      timeOffsetBodyBatteryValues: { 0: 55, 180: 56 },
-    },
-    sleeps: {
-      timeOffsetSleepSpo2: { 0: 95, 60: 96 },
-      timeOffsetSleepRespiration: { 60: 15.31, 120: 14.58 },
-    },
-    allDayRespiration: { timeOffsetEpochToBreaths: { 0: 14.63, 60: 14.4 } },
-    pulseox: { timeOffsetSpo2Values: { 0: 94, 60: 98 } },
-    hrv: { hrvValues: { 300: 32, 600: 24 } },
-  };
+  const samples = [
+    { type: "dailies", field: "timeOffsetHeartRateSamples", metric: "heartRate" },
+    { type: "stressDetails", field: "timeOffsetStressLevelValues", metric: "stress" },
+    { type: "stressDetails", field: "timeOffsetBodyBatteryValues", metric: "bodyBattery" },
+    { type: "sleeps", field: "timeOffsetSleepSpo2", metric: "sleepSpo2" },
+    { type: "sleeps", field: "timeOffsetSleepRespiration", metric: "sleepRespiration" },
+    { type: "allDayRespiration", field: "timeOffsetEpochToBreaths", metric: "respiration" },
+    { type: "pulseox", field: "timeOffsetSpo2Values", metric: "spo2" },
+    { type: "hrv", field: "hrvValues", metric: "hrv" },
+  ];
 
   const kept = { steps: 123, sleepLevelsMap: { deep: [{ startTimeInSeconds: 1 }] } };
+  const start = { startTimeInSeconds: 1000, startTimeOffsetInSeconds: -25200 };
   const snapshot = { summaryType: "heart_rate", avgValue: 82 };
+  const types = [...new Set(samples.map(({ type }) => type))];
+
+  const fieldsOf = (type: string) =>
+    Object.fromEntries(
+      samples.flatMap((item) => (item.type === type ? [[item.field, { 60: 7, 0: 5 }]] : [])),
+    );
 
   await store.ingest(
-    [
-      ...Object.entries(samples),
-      [
-        "healthSnapshot",
-        { summaries: [{ ...snapshot, epochSummaries: { 0: 84, 1: 83 } }] },
-      ] as const,
-    ].map(([type, fields]) => ({
+    [...types, "healthSnapshot"].map((type) => ({
       type: summaryType.parse(type),
       summaryId: type,
       date,
       receivedAt: Date.now(),
-      data: JSON.stringify({ summaryId: type, ...kept, ...fields }),
+      data: JSON.stringify({
+        summaryId: type,
+        ...start,
+        ...kept,
+        ...(type === "healthSnapshot"
+          ? { summaries: [{ ...snapshot, epochSummaries: { 0: 84, 1: 83 } }] }
+          : fieldsOf(type)),
+      }),
     })),
   );
 
-  const day = await client.callTool({ name: "get_garmin_day", arguments: { date } });
+  const list = { type: "dailies", startDate: date, endDate: date };
 
-  for (const [type, fields] of Object.entries(samples)) {
-    const omitted = Object.fromEntries(Object.keys(fields).map((key) => [key, { omitted: 2 }]));
+  const [day, listed] = await Promise.all([
+    client.callTool({ name: "get_garmin_day", arguments: { date } }),
+    client.callTool({ name: "list_garmin_summaries", arguments: list }),
+  ]);
 
-    expect(resultText(day)).toMatchObject({
-      data: { sections: { [type]: { records: [{ summary: { ...kept, ...omitted } }] } } },
-    });
+  for (const type of types) {
+    const samplesAvailable = samples
+      .flatMap((item) => (item.type === type ? [item.metric] : []))
+      .toSorted();
+
     expect(day.structuredContent).toMatchObject({
-      data: { sections: { [type]: { records: [{ summary: fields }] } } },
+      data: { sections: { [type]: { records: [{ summary: { ...kept, samplesAvailable } }] } } },
     });
   }
 
-  expect(resultText(day)).toHaveProperty(
-    "data.sections.healthSnapshot.records.0.summary.summaries",
-    [{ ...snapshot, epochSummaries: { omitted: 2 } }],
-  );
-
-  const list = { type: "dailies", startDate: date, endDate: date };
-  const listed = await client.callTool({ name: "list_garmin_summaries", arguments: list });
-  expect(resultText(listed)).toMatchObject({
-    data: { records: [{ summary: { ...kept, timeOffsetHeartRateSamples: { omitted: 2 } } }] },
+  expect(day.structuredContent).toMatchObject({
+    data: {
+      sections: {
+        healthSnapshot: {
+          records: [{ summary: { summaries: [snapshot], samplesAvailable: ["healthSnapshot"] } }],
+        },
+      },
+    },
+  });
+  expect(listed.structuredContent).toMatchObject({
+    data: { records: [{ summary: { ...kept, samplesAvailable: ["heartRate"] } }] },
   });
 
-  for (const call of [
-    { name: "get_garmin_day", arguments: { date, includeSamples: true } },
-    { name: "list_garmin_summaries", arguments: { ...list, includeSamples: true } },
-  ]) {
-    // oxlint-disable-next-line no-await-in-loop -- Sequential calls keep failures attributable.
-    const full = await client.callTool(call);
-    expect(resultText(full)).toEqual(full.structuredContent);
+  for (const { field } of [...samples, { field: "epochSummaries" }]) {
+    expect(JSON.stringify([day, listed])).not.toContain(field);
   }
+
+  const read = await client.callTool({
+    name: "get_garmin_samples",
+    arguments: { date, metrics: samples.map(({ metric }) => metric) },
+  });
+
+  expect(read.structuredContent).toMatchObject({
+    data: {
+      date,
+      series: samples.map(({ type, metric }) => ({
+        metric,
+        summaryId: type,
+        ...start,
+        recorded: 2,
+        points: [
+          [0, 5],
+          [60, 7],
+        ],
+      })),
+      unavailable: [],
+    },
+  });
+
+  const snapshots = await client.callTool({
+    name: "get_garmin_samples",
+    arguments: { date, metrics: ["healthSnapshot", "cadence"], startSeconds: 1 },
+  });
+
+  expect(snapshots.structuredContent).toMatchObject({
+    data: {
+      series: [{ metric: "healthSnapshot", summaryType: "heart_rate", points: [[1, 83]] }],
+      unavailable: ["cadence"],
+    },
+  });
+
+  const view = await client.callTool({ name: "get_garmin_view_data", arguments: { date } });
+
+  for (const { type, field } of samples) {
+    expect(view.structuredContent).toMatchObject({
+      data: { sections: { [type]: { records: [{ summary: { [field]: { 0: 5, 60: 7 } } }] } } },
+    });
+  }
+});
+
+it("withholds day samples after revocation or without Health permission", async () => {
+  const date = "2026-10-23";
+  const call = { name: "get_garmin_samples", arguments: { date, metrics: ["heartRate"] } };
+
+  const row = {
+    type: "dailies" as const,
+    summaryId: "protected",
+    date,
+    receivedAt: Date.now(),
+    data: '{"summaryId":"protected","timeOffsetHeartRateSamples":{"0":61}}',
+  };
+
+  const denied = await connect(crypto.randomUUID(), ["ACTIVITY_EXPORT"]);
+  await denied.store.ingest([row]);
+  const revoked = await connect(crypto.randomUUID(), ["HEALTH_EXPORT"]);
+  await revoked.store.revoke();
+
+  const results = await Promise.all([denied.client.callTool(call), revoked.client.callTool(call)]);
+
+  expect(results.map((result) => result.isError)).toEqual([true, true]);
+  expect(JSON.stringify(results)).not.toContain("61");
+});
+
+it.each([
+  { metrics: ["heartRate"] },
+  { metrics: ["heartRate"], date: "2026-10-23", activityId: "123" },
+  { metrics: [], date: "2026-10-23" },
+  { metrics: ["heartRate"], date: "2026-10-23", maxPoints: 501 },
+])("rejects ambiguous or oversized sample requests: %j", async (args) => {
+  const { client, fetcher } = await connect(crypto.randomUUID(), ["HEALTH_EXPORT"]);
+
+  expect((await client.callTool({ name: "get_garmin_samples", arguments: args })).isError).toBe(
+    true,
+  );
+  expect(fetcher).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -538,6 +622,8 @@ it.each([
     { name: "list_garmin_summaries", arguments: { type: "dailies", ...range } },
     { name: "get_garmin_summary", arguments: { type: "dailies", summaryId: "any" } },
     { name: "get_garmin_activity", arguments: { activityId: "123" } },
+    { name: "get_garmin_samples", arguments: { activityId: "123", metrics: ["heartRate"] } },
+    { name: "get_garmin_view_data", arguments: { date: "2026-10-23" } },
   ];
 
   for (const call of calls) {

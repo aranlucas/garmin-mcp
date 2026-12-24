@@ -23,8 +23,10 @@ The ID comes from the linked account validated on the authenticated `/mcp` reque
 - `get_garmin_summary`: retrieve a received record by category and summary ID.
 - `get_garmin_day`: gather one date's Health summaries and Activity references across all categories, with per-category availability and pagination.
 - `get_garmin_week`: review seven consecutive dates with a per-category, per-date coverage matrix and cited daily, sleep and activity evidence, stating which dates are missing and which categories are withheld.
-- `get_garmin_activity`: retrieve a stored activity by Garmin activity ID, combining its summary, JSON details, and all automatically decoded FIT messages and fields.
-- Activity reads through `get_garmin_summary` also include the complete decoded FIT payload under `fit` when the record has an `activityId`.
+- `get_garmin_activity`: retrieve a stored activity by Garmin activity ID, combining its summary, JSON details, and automatically decoded FIT messages other than sample series.
+- Activity reads through `get_garmin_summary` also include the decoded FIT messages, other than sample series, under `fit` when the record has an `activityId`.
+- `get_garmin_samples`: read chosen time series for one date or activity, over a chosen range.
+- `get_garmin_view_data`: complete stored data for the interactive views. It is marked app-only, so MCP Apps hosts keep it from the model.
 - `delete_stored_garmin_data`: delete this connector's retained Health/Activity data after explicit confirmation.
 
 Health categories include dailies (steps and daily heart rate), epochs, sleeps, bodyComps, stressDetails, userMetrics, pulseox, allDayRespiration, healthSnapshot, hrv, bloodPressures, skinTemp, nutrition, hydration, and breathingVariations. Activity categories include activities, activityDetails, manuallyUpdatedActivities, and moveIQActivities. Responses use Garmin's approved push models, rather than the retired Personal API response models.
@@ -45,11 +47,23 @@ Call `get_garmin_day` with:
 
 Each section reports `availability` as `available`, `not_received`, or `permission_denied`. Missing records do not mean zero measurements or activity. Current Health and Activity sharing permissions are checked independently, so an authorized category remains readable when the other is denied. Permission lookup failures return a tool error rather than an empty day.
 
-Records follow the stored Garmin `calendarDate`, or the device-offset local start date when no calendar date was supplied. Receipt timestamps indicate when this connector received the record, not when the measurement happened. Every measurement within the page is preserved in the structured result; no recovery score or other interpretation is calculated. When a section has `hasMore: true`, continue with `list_garmin_summaries`, passing its type, the requested date as both `startDate` and `endDate`, and `nextOffset` as `offset`.
+Records follow the stored Garmin `calendarDate`, or the device-offset local start date when no calendar date was supplied. Receipt timestamps indicate when this connector received the record, not when the measurement happened. Every measurement within the page is preserved except sample series, which `get_garmin_samples` reads; no recovery score or other interpretation is calculated. When a section has `hasMore: true`, continue with `list_garmin_summaries`, passing its type, the requested date as both `startDate` and `endDate`, and `nextOffset` as `offset`.
 
-### Text results leave out raw samples
+### Samples have their own tool
 
-Each tool result carries the data twice: as structured content and as JSON text. The structured copy is always complete, and the interactive views read it. In the text copy of `get_garmin_day`, `list_garmin_summaries`, `get_garmin_summary` and `get_garmin_activity`, raw sample series such as `timeOffsetHeartRateSamples`, `samples` and `fit.messages.recordMesgs` are replaced with `{ "omitted": <count> }`. That means the samples were recorded but not shown, never that they are missing. Totals, scores, sleep levels, sessions, laps, sets and events stay. Pass `includeSamples: true` to get the complete text. The series are named in [samples.ts](src/samples.ts); unrecognized fields are never trimmed.
+The day, list, summary and activity tools return totals, scores, sleep levels, sessions, laps, sets and events, but no sample series, in either the text or the structured copy. `samplesAvailable` names the series a record holds, so an absent series is never mistaken for an unshown one.
+
+Call `get_garmin_samples` with either a `date` or an `activityId`, and up to eight `metrics`. No other tool has to run first:
+
+```json
+{ "activityId": "123", "metrics": ["heartRate", "speed"], "startSeconds": 5400, "endSeconds": 6600 }
+```
+
+- `points` are `[seconds, value]` pairs from the start of the activity or series. All-day series start at local midnight.
+- `recorded` counts the readings in the range. When there are more than `maxPoints` (default 200, maximum 500), evenly spaced recorded readings are returned, never averages. Narrow the range to see short spikes.
+- `unavailable` lists requested metrics without received readings.
+- Date metrics are `heartRate`, `stress`, `bodyBattery`, `respiration`, `spo2`, `sleepSpo2`, `sleepRespiration`, `hrv` and `healthSnapshot`. Activity metrics also accept any other recorded field name. `speed` is m/s, `elevation` and `distance` are meters, and `position` is latitude and longitude in degrees.
+- FIT message groups without a per-second clock, such as `hrvMesgs`, return up to 100 consecutive messages; continue with `nextOffset` as `offset`.
 
 ### Review a week
 
@@ -62,7 +76,7 @@ Call `get_garmin_week` with:
 The review covers `startDate` and the six following calendar dates (`dates`, `endDate`). The server stores no user time zone, so choose the start date yourself; relative inputs such as "this week" are rejected. `limitPerType` is optional (default 50, maximum 100).
 
 - `coverage` has one entry for every Health/Activity category: `availability` (`available`, `not_received`, `permission_denied`) and `counts`, the number of received records on each date. A denied category reports `counts: null`, so withheld data reveals nothing, not even record counts.
-- `evidence.dailies`, `evidence.sleeps` and `evidence.activities` cite each received record by `date`, `summaryId` and `receivedAt` (activities also `activityId`). `fields` holds the record's top-level Garmin measurement fields; sample arrays and nested values are omitted. Read them with `get_garmin_day`, `get_garmin_summary` or `get_garmin_activity`. Continue a section with `hasMore: true` through `list_garmin_summaries`, using its type, the week's `startDate`/`endDate`, and `nextOffset` as `offset`.
+- `evidence.dailies`, `evidence.sleeps` and `evidence.activities` cite each received record by `date`, `summaryId` and `receivedAt` (activities also `activityId`). `fields` holds the record's top-level Garmin measurement fields; sample arrays and nested values are omitted. Read nested values with `get_garmin_day`, `get_garmin_summary` or `get_garmin_activity`, and samples with `get_garmin_samples`. Continue a section with `hasMore: true` through `list_garmin_summaries`, using its type, the week's `startDate`/`endDate`, and `nextOffset` as `offset`.
 - `missingDates` lists dates without a received daily summary (`dailies`), including every date when Health sharing is denied. `unavailableCategories` lists denied categories. `complete` is `true` only when both lists are empty.
 
 A missing date or category means no record was received, not that no activity happened. The review is a coverage report, not a score: it calculates no totals, trends or recovery values.
@@ -73,7 +87,7 @@ Call `get_garmin_activity` with an `activityId` from stored summaries to get `{ 
 
 Enable Activity Files delivery and make an authenticated MCP request to bind the linked account for background retrieval. The connector automatically downloads announced FIT files, using Garmin's explicit activity ID to associate them with summaries. Files have one-use links expiring after 24 hours; ambiguous download failures are terminal. No manual export or base64 input is needed, and Starter cannot backfill missing files.
 
-`fit.messages` preserves all SDK-decoded fields, including GPS, sensor samples, developer fields and unknown fields. Timestamps use FIT epoch seconds, enums use numeric IDs, coordinates use semicircles, and 64-bit integers use decimal strings. `fit.sets` adds a recorded strength-set view: missing values remain null, zero is preserved, and rest is never inferred from gaps. Missing files or sets do not mean no activity occurred. See [FIT delivery, representation, limits and recovery](docs/strength-activity-files.md).
+The store preserves all SDK-decoded messages and fields, including GPS, sensor samples, developer fields and unknown fields. `fit.messages` holds every message except sample series and unnamed groups of more than 200 messages, which `get_garmin_samples` reads. Timestamps use FIT epoch seconds, enums use numeric IDs, coordinates use semicircles, and 64-bit integers use decimal strings. `fit.sets` adds a recorded strength-set view: missing values remain null, zero is preserved, and rest is never inferred from gaps. Missing files or sets do not mean no activity occurred. See [FIT delivery, representation, limits and recovery](docs/strength-activity-files.md).
 
 ### Events
 
@@ -96,9 +110,11 @@ The first command only fetches and validates. The second imports through the pro
 
 In hosts that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps), five tools also render an interactive view. Other hosts ignore the tool `_meta` and receive the same results.
 
-- `get_garmin_day`: goal rings, vitals, heart-rate and Body Battery charts, and sleep stages. Previous/next buttons and activity links call the read-only `get_garmin_day` and `get_garmin_activity` tools inside the view.
+- `get_garmin_day`: goal rings, vitals, heart-rate and Body Battery charts, and sleep stages. Previous/next buttons and activity links call the read-only `get_garmin_view_data` tool inside the view.
 - `get_garmin_activity`: the GPS route colored by heart rate, a replay scrubber linked to heart-rate, speed, and elevation charts, plus laps and strength sets.
 - `get_workout`, `create_workout`, `update_workout`: an intensity profile with expanded repeats and the step list. "Ask to schedule" sends a chat message; the model confirms and performs the write, never the view.
+
+The day and activity views show totals from the tool result first, then load samples for their charts through `get_garmin_view_data`. If that call fails, the totals stay on screen.
 
 The self-contained views are served as `ui://garmin/{day,activity,workout}.html` with no CDN, network, or frame access. Views follow the host theme and fonts and report navigation to the model only through `ui/update-model-context`.
 

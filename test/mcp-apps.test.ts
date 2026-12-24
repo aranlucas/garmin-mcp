@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { isToolVisibilityAppOnly } from "@modelcontextprotocol/ext-apps/app-bridge";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
@@ -72,6 +73,15 @@ it("gives every tool a human-readable title", async () => {
   const { tools } = await client.listTools();
 
   expect(tools.filter((tool) => !tool.title).map((tool) => tool.name)).toEqual([]);
+});
+
+it("marks only the view data tool as hidden from the model", async () => {
+  const { client } = await connect();
+  const { tools } = await client.listTools();
+
+  expect(tools.filter(isToolVisibilityAppOnly).map((tool) => tool.name)).toEqual([
+    "get_garmin_view_data",
+  ]);
 });
 
 it("advertises the view URI for each app-enabled tool using both MCP Apps metadata keys", async () => {

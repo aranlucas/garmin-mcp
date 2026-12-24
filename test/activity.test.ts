@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Encoder, type FileIdMesg, type SetMesg } from "@garmin/fitsdk";
+import { Encoder, type FileIdMesg, type HrvMesg, type SetMesg } from "@garmin/fitsdk";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
@@ -147,7 +147,7 @@ it("automatically enriches activity and summary reads from delivered FIT metadat
     data: {
       activityId: "123",
       summary: { activityName: "Strength" },
-      details: { samples: [{ heartRate: 120 }] },
+      details: { activityId: 123 },
       fit: {
         availability: "available",
         activityId: "123",
@@ -218,14 +218,14 @@ it("downloads and decodes automatically in the account alarm before any activity
 });
 
 // This large roundtrip encodes 12,000 samples and persists/reloads more than 2 MiB.
-it("returns all FIT data from get_garmin_summary and retains decoded files larger than a SQLite value across eviction", async () => {
+it("gives views all FIT data and retains decoded files larger than a SQLite value across eviction", async () => {
   const { client, store, id, fetcher } = await connect({
     fileResponse: () => new Response(recordedFitFixture(12000)),
   });
 
   await pushFiles(id);
-  const summaryInput = { type: "activities", summaryId: "123" };
-  const first = await client.callTool({ name: "get_garmin_summary", arguments: summaryInput });
+  const viewInput = { activityId: "123" };
+  const first = await client.callTool({ name: "get_garmin_view_data", arguments: viewInput });
   expect(first.isError).not.toBe(true);
   expect(first.structuredContent).toMatchObject({
     data: {
@@ -255,8 +255,10 @@ it("returns all FIT data from get_garmin_summary and retains decoded files large
   expect(Buffer.byteLength(JSON.stringify(first.structuredContent), "utf8")).toBeGreaterThan(
     2 * 1024 * 1024,
   );
+  // The text must not repeat the megabytes in the structured copy.
+  expect(JSON.stringify(first.content).length).toBeLessThan(200);
   await evictDurableObject(store);
-  const cached = await client.callTool({ name: "get_garmin_summary", arguments: summaryInput });
+  const cached = await client.callTool({ name: "get_garmin_view_data", arguments: viewInput });
   expect(cached.structuredContent).toEqual(first.structuredContent);
   expect(
     fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("activityFile?")),
@@ -266,35 +268,217 @@ it("returns all FIT data from get_garmin_summary and retains decoded files large
 it.each([
   { name: "get_garmin_activity", arguments: { activityId: "123" } },
   { name: "get_garmin_summary", arguments: { type: "activityDetails", summaryId: "123-detail" } },
-])("leaves samples out of the $name text unless requested", async (call) => {
+])("names but never returns samples from $name", async (call) => {
   const { client, id } = await connect({
     fileResponse: () => new Response(recordedFitFixture(300)),
   });
 
   await pushFiles(id);
   const result = await client.callTool(call);
-  const messages = { recordMesgs: { omitted: 300 }, sessionMesgs: [{ totalDistance: 1234.5 }] };
-  const samples = { samples: { omitted: 1 } };
-  const lapMesgs = [{ totalDistance: 1000 }];
 
-  expect(resultText(result)).toMatchObject({
+  expect(result.structuredContent).toMatchObject({
     data: {
-      fit: { messages: { ...messages, lapMesgs }, sets: [] },
-      ...(call.name === "get_garmin_activity" ? { details: samples } : samples),
+      fit: {
+        availability: "available",
+        messages: {
+          sessionMesgs: [{ totalDistance: 1234.5 }],
+          lapMesgs: [{ totalDistance: 1000 }],
+        },
+        sets: [],
+      },
     },
   });
-  // Interactive views read the structured copy, so it stays complete.
-  expect(result.structuredContent).toHaveProperty(
-    "data.fit.messages.recordMesgs.299.heartRate",
-    140,
+  expect(
+    z
+      .object({ data: z.object({ samplesAvailable: z.array(z.string()) }) })
+      .parse(result.structuredContent).data.samplesAvailable,
+  ).toEqual(
+    expect.arrayContaining([
+      "cadence",
+      "distance",
+      "elevation",
+      "heartRate",
+      "position",
+      "power",
+      "speed",
+      "temperature",
+    ]),
   );
+  // Neither copy may carry samples: hosts differ in which one the model reads.
+  expect(resultText(result)).toEqual(result.structuredContent);
+  expect(resultText(result)).not.toHaveProperty("data.fit.messages.recordMesgs");
+  expect(JSON.stringify(result)).not.toContain('"samples":');
+});
 
-  const full = await client.callTool({
-    ...call,
-    arguments: { ...call.arguments, includeSamples: true },
+const sampleResult = z.object({
+  data: z.object({
+    series: z.array(
+      z.object({
+        metric: z.string(),
+        recorded: z.number(),
+        points: z.array(z.tuple([z.number(), z.json()])),
+      }),
+    ),
+    unavailable: z.array(z.string()),
+  }),
+});
+
+it("reads chosen activity metrics evenly spaced, and at full detail in a narrow range", async () => {
+  const { client, id } = await connect({
+    fileResponse: () => new Response(recordedFitFixture(300)),
   });
 
-  expect(resultText(full)).toEqual(result.structuredContent);
+  await pushFiles(id);
+
+  // The samples tool must work first, without an earlier activity read.
+  const whole = await client.callTool({
+    name: "get_garmin_samples",
+    arguments: {
+      activityId: "123",
+      metrics: ["distance", "speed", "position", "vo2Max"],
+      maxPoints: 5,
+    },
+  });
+
+  const { series, unavailable } = sampleResult.parse(whole.structuredContent).data;
+
+  expect(series.map(({ metric, recorded }) => [metric, recorded])).toEqual([
+    ["distance", 300],
+    ["speed", 300],
+    ["position", 300],
+  ]);
+  // Fixture distance is 3.125 m per second, so each value must match its own second.
+  expect(series[0]?.points).toEqual([
+    [0, 0],
+    [75, 234.38],
+    [150, 468.75],
+    [224, 700],
+    [299, 934.38],
+  ]);
+  expect(series[1]?.points[0]).toEqual([0, 3.125]);
+  expect(series[2]?.points[0]).toEqual([0, [10.348029, -82.784229]]);
+  expect(unavailable).toEqual(["vo2Max"]);
+
+  const narrow = await client.callTool({
+    name: "get_garmin_samples",
+    arguments: {
+      activityId: "123",
+      metrics: ["heartRate"],
+      startSeconds: 100,
+      endSeconds: 103,
+      maxPoints: 5,
+    },
+  });
+
+  expect(sampleResult.parse(narrow.structuredContent).data.series).toEqual([
+    {
+      metric: "heartRate",
+      recorded: 4,
+      points: [
+        [100, 140],
+        [101, 140],
+        [102, 140],
+        [103, 140],
+      ],
+    },
+  ]);
+});
+
+it("falls back to Garmin's JSON samples when no FIT file arrived", async () => {
+  const { client, store } = await connect();
+
+  await store.ingest([
+    {
+      type: "activityDetails",
+      summaryId: "456-detail",
+      date: "2026-10-24",
+      receivedAt: Date.now(),
+      data: JSON.stringify({
+        activityId: 456,
+        samples: [
+          { startTimeInSeconds: 1000, speedMetersPerSecond: 2.5, elevationInMeters: 12 },
+          { startTimeInSeconds: 1010, speedMetersPerSecond: 0 },
+        ],
+      }),
+    },
+  ]);
+
+  const result = await client.callTool({
+    name: "get_garmin_samples",
+    arguments: { activityId: "456", metrics: ["speed", "elevation"] },
+  });
+
+  expect(result.structuredContent).toMatchObject({
+    data: {
+      fitAvailability: "not_received",
+      series: [
+        // A recorded zero is a reading; an absent elevation is not.
+        {
+          metric: "speed",
+          points: [
+            [0, 2.5],
+            [10, 0],
+          ],
+        },
+        { metric: "elevation", points: [[0, 12]] },
+      ],
+      unavailable: [],
+    },
+  });
+});
+
+it("pages FIT message groups that have no per-second clock", async () => {
+  const encoder = new Encoder();
+  const file: FileIdMesg = { type: "activity" };
+  encoder.onMesg(0, file);
+
+  for (let beat = 0; beat < 5; beat += 1) {
+    const intervals: HrvMesg = { time: [0.5 + beat / 100] };
+    encoder.onMesg(78, intervals);
+  }
+
+  const bytes = new Uint8Array(encoder.close());
+  const { client, id } = await connect({ fileResponse: () => new Response(bytes) });
+  await pushFiles(id);
+
+  const overview = await client.callTool({
+    name: "get_garmin_activity",
+    arguments: { activityId: "123" },
+  });
+
+  expect(overview.structuredContent).toHaveProperty(
+    "data.samplesAvailable",
+    expect.arrayContaining(["hrvMesgs"]),
+  );
+  expect(overview.structuredContent).not.toHaveProperty("data.fit.messages.hrvMesgs");
+
+  const read = (offset: number) =>
+    client.callTool({
+      name: "get_garmin_samples",
+      arguments: { activityId: "123", metrics: ["hrvMesgs"], maxPoints: 3, offset },
+    });
+
+  expect((await read(0)).structuredContent).toMatchObject({
+    data: { series: [{ recorded: 5, messages: [{}, {}, {}], nextOffset: 3 }] },
+  });
+  expect((await read(3)).structuredContent).toMatchObject({
+    data: { series: [{ recorded: 5, messages: [{}, {}], nextOffset: null }] },
+  });
+});
+
+it("denies activity samples and view data without activity permission", async () => {
+  const { client } = await connect({ permissions: ["HEALTH_EXPORT"] });
+
+  const results = await Promise.all([
+    client.callTool({
+      name: "get_garmin_samples",
+      arguments: { activityId: "123", metrics: ["heartRate"] },
+    }),
+    client.callTool({ name: "get_garmin_view_data", arguments: { activityId: "123" } }),
+  ]);
+
+  expect(results.map((result) => result.isError)).toEqual([true, true]);
+  expect(JSON.stringify(results)).not.toContain("heartRate");
 });
 
 it.each(["TCX", "GPX"])(

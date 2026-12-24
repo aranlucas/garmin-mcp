@@ -8,26 +8,23 @@ import { registerEvents } from "./events/mcp";
 import type { EventOwner } from "./events/protocol";
 import { registerActivityTools, activityFit } from "./activity/mcp";
 import { garminActivityId } from "./activity/files";
-import { dayInput, getGarminDay } from "./day";
+import { dayInput, dayOverview, getGarminDay } from "./day";
 import { weekInput, getGarminWeek } from "./week";
 import { GarminError } from "./garmin-error";
 import { readFailure, storedJson, toolError, toolResult, type StoredRecord } from "./tool-result";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
-import { includeSamples, SAMPLES_NOTE, textWithoutSamples } from "./samples";
+import { overview, SAMPLES_ELSEWHERE } from "./samples";
+import { registerSampleTools } from "./sample-tools";
 import { version } from "../package.json";
 import { appMeta, registerApps } from "./mcp-apps/resources";
 
-/** The structured copy is always complete; `samples: false` trims only the text copy. */
-const result = (data: StoredRecord | null, samples = true) => {
-  const output = {
+const result = (data: StoredRecord | null) =>
+  toolResult({
     source: "Garmin Connect",
     availability:
       "Stored Garmin summaries, including explicitly imported history; no automatic expiration. Starter has no automatic historical backfill.",
     data,
-  };
-
-  return samples ? toolResult(output) : toolResult(output, textWithoutSamples(output));
-};
+  });
 
 export function createServer(
   accessToken: string,
@@ -102,6 +99,7 @@ export function createServer(
   };
 
   registerActivityTools(server, activityAccess);
+  registerSampleTools(server, { client, activity: activityAccess });
 
   registerAppTool(
     server,
@@ -110,8 +108,8 @@ export function createServer(
       _meta: appMeta("day"),
       title: "Get Garmin day",
       description:
-        "Gather one calendar day's stored Garmin data across all Health/Activity categories. Health sections include full received summaries; activity sections contain summaryId/activityId references for get_garmin_summary or get_garmin_activity, without samples or FIT downloads. Uses Garmin's calendarDate, otherwise the device-offset local start date. Each section reports available, not_received, or permission_denied, with receipt timestamps and hasMore/nextOffset. Continue a section with list_garmin_summaries using its type, this date for both startDate/endDate, and nextOffset. Missing data does not mean zero. No historical fetch, recovery score, or inferred measurements. Source: Garmin Connect." +
-        SAMPLES_NOTE,
+        "Gather one calendar day's stored Garmin data across all Health/Activity categories. Health sections include received summaries without sample series; activity sections contain summaryId/activityId references for get_garmin_summary or get_garmin_activity, without samples or FIT downloads. Uses Garmin's calendarDate, otherwise the device-offset local start date. Each section reports available, not_received, or permission_denied, with receipt timestamps and hasMore/nextOffset. Continue a section with list_garmin_summaries using its type, this date for both startDate/endDate, and nextOffset. Missing data does not mean zero. No historical fetch, recovery score, or inferred measurements. Source: Garmin Connect." +
+        SAMPLES_ELSEWHERE,
       inputSchema: dayInput,
       annotations: {
         readOnlyHint: true,
@@ -124,7 +122,7 @@ export function createServer(
       try {
         const permissions = await client.getPermissions(ctx.mcpReq.signal);
 
-        return result(await getGarminDay(store, input, permissions), input.includeSamples);
+        return result(dayOverview(await getGarminDay(store, input, permissions)));
       } catch (error) {
         return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
       }
@@ -136,7 +134,7 @@ export function createServer(
     {
       title: "Review Garmin week",
       description:
-        "Review seven consecutive calendar dates of stored Garmin data starting at startDate. coverage counts received records for every Health/Activity category on each date, or reports permission_denied without counts. evidence cites dailies, sleeps and activities by date, summaryId and receivedAt (activities also activityId) with Garmin's top-level measurement fields; samples and nested values are omitted, so use get_garmin_day, get_garmin_summary or get_garmin_activity for them. missingDates lists dates with no received daily summary; complete is true only when no date is missing and no category is denied. Missing data does not mean zero or inactivity. Continue an evidence section with list_garmin_summaries using its type, this week's startDate/endDate, and nextOffset. No historical fetch, score, or inferred measurement. Source: Garmin Connect.",
+        "Review seven consecutive calendar dates of stored Garmin data starting at startDate. coverage counts received records for every Health/Activity category on each date, or reports permission_denied without counts. evidence cites dailies, sleeps and activities by date, summaryId and receivedAt (activities also activityId) with Garmin's top-level measurement fields; nested values are omitted, so use get_garmin_day, get_garmin_summary or get_garmin_activity for them, and get_garmin_samples for time series. missingDates lists dates with no received daily summary; complete is true only when no date is missing and no category is denied. Missing data does not mean zero or inactivity. Continue an evidence section with list_garmin_summaries using its type, this week's startDate/endDate, and nextOffset. No historical fetch, score, or inferred measurement. Source: Garmin Connect.",
       inputSchema: weekInput,
       annotations: {
         readOnlyHint: true,
@@ -161,8 +159,8 @@ export function createServer(
     {
       title: "List Garmin summaries",
       description:
-        "Read stored Garmin Health/Activity push summaries for a date range of at most 31 days, with pagination. dailies includes steps/heart rate; epochs includes heart rate samples; sleeps, hrv, bodyComps, stressDetails and other summary types use Garmin's official push model. Empty results mean no received records, not zero activity. Source: Garmin Connect." +
-        SAMPLES_NOTE,
+        "Read stored Garmin Health/Activity push summaries for a date range of at most 31 days, with pagination. dailies includes steps/heart rate; sleeps, hrv, bodyComps, stressDetails and other summary types use Garmin's official push model. Empty results mean no received records, not zero activity. Source: Garmin Connect." +
+        SAMPLES_ELSEWHERE,
       inputSchema: listSummariesInput,
       annotations: {
         readOnlyHint: true,
@@ -183,16 +181,13 @@ export function createServer(
           input.offset,
         );
 
-        return result(
-          {
-            ...rows,
-            records: rows.records.map(({ receivedAt, summaryJSON }) => ({
-              receivedAt,
-              summary: storedJson(summaryJSON),
-            })),
-          },
-          input.includeSamples,
-        );
+        return result({
+          ...rows,
+          records: rows.records.map(({ receivedAt, summaryJSON }) => ({
+            receivedAt,
+            summary: overview(storedJson(summaryJSON)),
+          })),
+        });
       } catch (error) {
         return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
       }
@@ -203,12 +198,11 @@ export function createServer(
     {
       title: "Get Garmin summary",
       description:
-        "Read a received Garmin summary by its type and summaryId from list_garmin_summaries. Activity records with an activityId include fit with all SDK-decoded FIT message types and fields when delivered: samples, GPS, sessions, laps, events, device metadata, developer fields, and strength sets. Decoded messages are grouped by FIT message type. Scale and offset are applied; enum IDs and FIT timestamps remain numeric, coordinates use semicircles, and 64-bit integers use decimal strings. Does not fetch historical data from Garmin. Source: Garmin Connect." +
-        SAMPLES_NOTE,
+        "Read a received Garmin summary by its type and summaryId from list_garmin_summaries. Activity records with an activityId include fit with the SDK-decoded FIT messages other than sample series when delivered: sessions, laps, events, device metadata, developer fields, and strength sets. Decoded messages are grouped by FIT message type. Scale and offset are applied; enum IDs and FIT timestamps remain numeric, coordinates use semicircles, and 64-bit integers use decimal strings. Does not fetch historical data from Garmin. Source: Garmin Connect." +
+        SAMPLES_ELSEWHERE,
       inputSchema: z.strictObject({
         type: summaryType,
         summaryId: z.string().min(1).max(255),
-        includeSamples,
       }),
       annotations: {
         readOnlyHint: true,
@@ -228,10 +222,10 @@ export function createServer(
           const fit = await activityFit(activityAccess, id.data, ctx.mcpReq.signal);
           const current = await store.get(input.type, input.summaryId);
 
-          return result(current ? { ...storedJson(current), fit } : null, input.includeSamples);
+          return result(current ? overview({ ...storedJson(current), fit }) : null);
         }
 
-        return result(data, input.includeSamples);
+        return result(data && overview(data));
       } catch (error) {
         return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
       }

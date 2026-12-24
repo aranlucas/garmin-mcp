@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { z } from "zod";
 import { envelope, fitsWidth, openApp, screenshot } from "./mcp-app-host";
 
 const SEMICIRCLES = 2 ** 31 / 180;
@@ -129,6 +130,20 @@ const activity = {
   },
 };
 
+const series = new Set([
+  "recordMesgs",
+  "timeOffsetHeartRateSamples",
+  "timeOffsetBodyBatteryValues",
+]);
+
+/** What the model-facing tools return: the same record without its sample series. */
+const withoutSamples = <T>(data: T) =>
+  z
+    .json()
+    .parse(
+      JSON.parse(JSON.stringify(data, (key, value: T) => (series.has(key) ? undefined : value))),
+    );
+
 const workout = {
   workoutId: 871,
   ownerId: 52,
@@ -190,9 +205,12 @@ it("renders a Garmin day, navigates between days, and opens an activity in place
   const host = await openApp({
     view: "day",
     input: { date: "2026-11-01" },
-    result: envelope(day("2026-11-01", 8432)),
-    tools: ({ name, arguments: args }) =>
-      name === "get_garmin_day" ? envelope(day(String(args?.date), 12_034)) : envelope(activity),
+    result: envelope(withoutSamples(day("2026-11-01", 8432))),
+    tools: ({ arguments: args }) => {
+      const { date } = z.object({ date: z.string().optional() }).parse(args);
+
+      return envelope(date ? day(date, date === "2026-11-01" ? 8432 : 12_034) : activity);
+    },
   });
 
   const { frame } = host;
@@ -223,8 +241,9 @@ it("renders a Garmin day, navigates between days, and opens an activity in place
   await expect.poll(() => frame.getByText("12,034 / 10,000").count()).toBe(1);
 
   expect(host.calls.map(({ name, arguments: args }) => ({ name, arguments: args }))).toEqual([
-    { name: "get_garmin_day", arguments: { date: "2026-10-31" } },
-    { name: "get_garmin_activity", arguments: { activityId: "123" } },
+    { name: "get_garmin_view_data", arguments: { date: "2026-11-01" } },
+    { name: "get_garmin_view_data", arguments: { date: "2026-10-31" } },
+    { name: "get_garmin_view_data", arguments: { activityId: "123" } },
   ]);
   expect(host.modelContext.at(-1)).toBe("The user opened Garmin activity 123 from the day view.");
   expect(host.errors).toEqual([]);
@@ -235,7 +254,8 @@ it("replays an activity route with linked charts and laps", async () => {
   const host = await openApp({
     view: "activity",
     input: { activityId: "123" },
-    result: envelope(activity),
+    result: envelope(withoutSamples(activity)),
+    tools: () => envelope(activity),
   });
 
   const { frame } = host;
@@ -263,6 +283,23 @@ it("replays an activity route with linked charts and laps", async () => {
 
   expect(host.errors).toEqual([]);
   expect(host.externalRequests).toEqual([]);
+});
+
+it("keeps the totals on screen when chart data cannot be loaded", async () => {
+  const host = await openApp({
+    view: "activity",
+    input: { activityId: "123" },
+    result: envelope(withoutSamples(activity)),
+  });
+
+  await expect
+    .poll(() => host.frame.getByText("Charts are unavailable right now.").count())
+    .toBe(1);
+  expect(await host.frame.getByText("5.04 km").count()).toBeGreaterThan(0);
+  expect(await host.frame.locator("tbody tr").count()).toBe(3);
+  // Samples exist but did not load, so the view must not claim none were recorded.
+  expect(await host.frame.getByText(/No recorded samples/).count()).toBe(0);
+  expect(host.errors).toEqual([]);
 });
 
 it("draws a workout profile with expanded repeats and asks the model to schedule", async () => {

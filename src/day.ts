@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { includeSamples } from "./samples";
+import { overview } from "./samples";
 import { storedJson, type StoredRecord } from "./tool-result";
 import { calendarDate } from "./tool-input";
 import { summaryType, isActivityType, summaryPermission, type SummaryType } from "./push/schemas";
@@ -9,7 +9,6 @@ import { garminActivityId } from "./activity/files";
 export const dayInput = z.strictObject({
   date: calendarDate,
   limitPerType: z.number().int().min(1).max(100).default(50),
-  includeSamples,
 });
 
 type Availability = "available" | "not_received" | "permission_denied";
@@ -71,4 +70,24 @@ export async function getGarminDay(
   });
 
   return { date: input.date, sections: Object.fromEntries(entries) };
+}
+
+type Day = Awaited<ReturnType<typeof getGarminDay>>;
+
+/** The day for the model: every measurement except sample series, which are named per summary. */
+export function dayOverview({ date, sections }: Day) {
+  return {
+    date,
+    sections: Object.fromEntries(
+      Object.entries(sections).map(([type, section]) => [
+        type,
+        {
+          ...section,
+          records: section.records.map((record) =>
+            "summary" in record ? { ...record, summary: overview(record.summary) } : record,
+          ),
+        },
+      ]),
+    ),
+  };
 }

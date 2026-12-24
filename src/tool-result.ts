@@ -5,17 +5,17 @@ const storedRecord = z.record(z.string(), z.unknown());
 
 export type StoredRecord = z.infer<typeof storedRecord>;
 
+/** Any JSON value inside a stored record; narrow it before use. */
+export type StoredValue = StoredRecord[string];
+
 export function storedJson(text: string) {
   return storedRecord.parse(JSON.parse(text));
 }
 
-export function toolResult<Output extends Record<string, unknown>>(
-  output: Output,
-  text = JSON.stringify(output),
-) {
+export function toolResult<Output extends Record<string, unknown>>(output: Output) {
   return {
     structuredContent: output,
-    content: [{ type: "text" as const, text }],
+    content: [{ type: "text" as const, text: JSON.stringify(output) }],
   };
 }
 

@@ -10,7 +10,7 @@ import {
 } from "./activity-data";
 import { LineChart, Stat, type Point } from "./chart";
 import { clock, count, DASH, kilometers, pace, words, type Measure } from "./format";
-import { readResult, Status, type ViewProps } from "./host";
+import { ChartsStatus, readResult, Status, useViewData, type Charts, type ViewProps } from "./host";
 
 type Sample = {
   t: number;
@@ -30,7 +30,7 @@ type ReplayProps = SampleProps & { onIndex: (i: number | null) => void };
 
 type RouteProps = SampleProps & { children?: ReactNode };
 
-type PanelProps = { data: ActivityData };
+type PanelProps = { data: ActivityData; charts: Charts };
 
 type Domain = [number, number];
 
@@ -465,7 +465,7 @@ function ActivitySummary({ stats }: ActivitySummaryProps) {
   );
 }
 
-export function ActivityPanel({ data }: PanelProps) {
+export function ActivityPanel({ data, charts }: PanelProps) {
   const [index, setIndex] = useState<number | null>(null);
   const records = useMemo(() => samples(data.fit?.messages?.recordMesgs ?? []), [data]);
   const laps = data.fit?.messages?.lapMesgs ?? [];
@@ -525,7 +525,9 @@ export function ActivityPanel({ data }: PanelProps) {
         </>
       )}
 
-      {!records.length && (
+      <ChartsStatus charts={charts} />
+
+      {charts === "ready" && !records.length && (
         <p className="muted">
           {data.fit?.availability && data.fit.availability !== "available"
             ? `FIT samples: ${words(data.fit.availability)}.`
@@ -540,7 +542,12 @@ export function ActivityPanel({ data }: PanelProps) {
 }
 
 export function ActivityView({ tool }: ViewProps) {
-  const loaded = readResult(tool.result, activityData);
+  const opening = readResult(tool.result, activityData);
+
+  const args =
+    opening.state === "ready" && opening.data ? { activityId: opening.data.activityId } : null;
+
+  const { loaded, charts } = useViewData(opening, args, activityData);
 
   if (loaded.state !== "ready") {
     return <Status loaded={loaded} what="activity" />;
@@ -561,7 +568,7 @@ export function ActivityView({ tool }: ViewProps) {
           {activityTitle(loaded.data)}
         </h1>
       </header>
-      <ActivityPanel data={loaded.data} />
+      <ActivityPanel data={loaded.data} charts={charts} />
     </>
   );
 }

@@ -6,7 +6,7 @@
 
 The receiver preserves Garmin-supplied JSON exercise/set fields. FIT decoding supplies recorded details that may be absent from that JSON. Matching uses Garmin's explicit activity ID, not time proximity or summary-ID suffixes. Imported summaries can use a subsequently received file for the same activity ID, but the connector cannot request historical files through Starter.
 
-The structured result contains every decoded message. The text copy replaces per-second and sensor series, such as `recordMesgs`, with `{ "omitted": <count> }` unless the call passes `includeSamples: true`.
+These reads return every decoded message except sample series, such as `recordMesgs`. `samplesAvailable` names the series, and `get_garmin_samples` reads chosen metrics over a chosen range.
 
 ## Delivery and retrieval
 

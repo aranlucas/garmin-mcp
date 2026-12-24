@@ -195,7 +195,7 @@ export function decodeActivityFile(input: Uint8Array) {
       integers64Bit: "Decimal strings, preserving precision.",
     },
     notes:
-      "All SDK-decoded message types and fields are included, including developer fields. Recorded order is preserved within each message type. Null or omitted values are unavailable, not zero. The sets view normalizes recorded strength sets; rest is never inferred. Workout steps describe plans, not proof of performance. Original files may omit later Garmin Connect edits.",
+      "All SDK-decoded message types and fields are stored, including developer fields; sample series are read separately. Recorded order is preserved within each message type. Null or omitted values are unavailable, not zero. The sets view normalizes recorded strength sets; rest is never inferred. Workout steps describe plans, not proof of performance. Original files may omit later Garmin Connect edits.",
   };
 
   if (Buffer.byteLength(JSON.stringify(output), "utf8") > MAX_DECODED_FIT_BYTES) {

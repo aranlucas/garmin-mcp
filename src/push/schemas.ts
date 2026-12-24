@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { includeSamples } from "../samples";
 import { calendarDate, isBoundedDateRange, DATE_RANGE_MESSAGE } from "../tool-input";
 
 export const healthTypes = [
@@ -125,7 +124,6 @@ export const listSummariesInput = z
     endDate: calendarDate,
     limit: z.number().int().min(1).max(100).default(50),
     offset: z.number().int().min(0).max(10000).default(0),
-    includeSamples,
   })
   .refine(({ startDate, endDate }) => isBoundedDateRange(startDate, endDate), {
     message: DATE_RANGE_MESSAGE,
