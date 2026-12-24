@@ -1,6 +1,11 @@
 import { env } from "cloudflare:workers";
-import { abortAllDurableObjects, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { afterEach, expect, it, vi } from "vitest";
+import {
+  abortAllDurableObjects,
+  reset,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import { afterEach, expect, it, vi, type Mock } from "vitest";
 import { z } from "zod";
 import type { AuthBroker } from "../src/auth";
 import { userStore } from "../src/push/store";
@@ -13,6 +18,8 @@ interface BrokerFixture extends AuthBroker {
 }
 
 type Store = ReturnType<typeof userStore>;
+
+type FetchMock = Mock<typeof fetch>;
 
 type Unavailable = "null" | "expired" | "malformed";
 
@@ -52,7 +59,15 @@ const notification = (id: string, activityId: string) => ({
   callbackURL: `https://apis.garmin.com/wellness-api/rest/activityFile?id=${activityId}&token=fixture-only`,
 });
 
-afterEach(() => {
+const decodedFile = (activityId: string) => ({
+  ...decodeActivityFile(recordedFitFixture()),
+  activityId,
+  fileSummaryId: `${activityId}-file`,
+});
+
+afterEach(async () => {
+  // A leftover store's real alarm would otherwise call the next test's stubbed fetch.
+  await reset();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -120,16 +135,17 @@ async function fixture() {
   ]);
   await store.ingestActivityFiles([notification(id, "222")]);
   const cached = await store.claimActivityFile("222");
-  await store.finishActivityFile("222", required(cached.version, "cached version"), {
-    ...decodeActivityFile(recordedFitFixture()),
-    activityId: "222",
-    fileSummaryId: "222-file",
-    source: "Garmin Activity API FIT file",
-  });
+  await store.finishActivityFile(
+    "222",
+    required(cached.version, "cached version"),
+    decodedFile("222"),
+  );
   await store.ingestActivityFiles([notification(id, "123")]);
   await store.bindActivityOwner(id, id);
-  await runInDurableObject(store, (_instance, state) => {
+  await runInDurableObject(store, async (_instance, state) => {
     state.storage.sql.exec("UPDATE event_deliveries SET next_at=?", Date.now() + 600_000);
+    // Tests run the alarm themselves; workerd must not also fire it on the real clock.
+    await state.storage.setAlarm(Date.now() + 600_000);
   });
   fetcher.mockClear();
 
@@ -180,10 +196,27 @@ function makeEventDue(store: Store) {
   });
 }
 
-function deferAutomaticAlarms() {
-  // Let these races drive alarms explicitly. The workerd scheduler uses the real clock.
-  const wallClock = Date.now.bind(Date);
-  vi.spyOn(Date, "now").mockImplementation(() => wallClock() + 30_000);
+function fileDownloads(fetcher: FetchMock) {
+  return fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?"));
+}
+
+/** Runs an action while the alarm waits for one Garmin reply, then lets that reply through. */
+function duringReply(
+  fetcher: FetchMock,
+  path: string,
+  occurrence: number,
+  action: () => Promise<void>,
+) {
+  const reply = required(fetcher.getMockImplementation(), "fixture fetch");
+  let seen = 0;
+
+  fetcher.mockImplementation(async (input, init) => {
+    if (requestUrl(input).includes(path) && ++seen === occurrence) {
+      await action();
+    }
+
+    return reply(input, init);
+  });
 }
 
 it.each<Unavailable>(["null", "expired", "malformed"])(
@@ -227,9 +260,7 @@ it("preserves unrelated state after a post-download broker outage and never retr
   expect(await f.store.isRevoked()).toBe(false);
   expect(await retained(f.store)).toEqual(before);
   expect(await fileState(f.store)).toEqual({ state: "download_failed", has_callback: 0 });
-  expect(
-    f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
-  ).toHaveLength(1);
+  expect(fileDownloads(f.fetcher)).toHaveLength(1);
 
   await broker.setReplies(f.id, []);
   await makeFileDue(f.store);
@@ -238,9 +269,7 @@ it("preserves unrelated state after a post-download broker outage and never retr
   f.store = userStore(env, f.id);
   await runDurableObjectAlarm(f.store);
   expect(await fileState(f.store)).toEqual({ state: "download_failed", has_callback: 0 });
-  expect(
-    f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
-  ).toHaveLength(1);
+  expect(fileDownloads(f.fetcher)).toHaveLength(1);
 });
 
 it("retries an event authorization null without deleting the subscription or sending data", async () => {
@@ -320,9 +349,7 @@ it.each(["before", "after"])(
       occurrences: 0,
     });
     expect(await f.store.claimActivityFile("222")).toMatchObject({ state: "permission_denied" });
-    expect(
-      f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
-    ).toHaveLength(stage === "before" ? 0 : 1);
+    expect(fileDownloads(f.fetcher)).toHaveLength(stage === "before" ? 0 : 1);
   },
 );
 
@@ -409,55 +436,28 @@ it.each([401, 403])(
     await runDurableObjectAlarm(f.store);
     expect(await fileState(f.store)).toEqual({ state: "download_failed", has_callback: 0 });
     expect(await retained(f.store)).toEqual(before);
-    expect(
-      f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
-    ).toHaveLength(1);
+    expect(fileDownloads(f.fetcher)).toHaveLength(1);
   },
 );
 
-it.each(["before claim", "during file", "after file"] as const)(
-  "explicit revocation %s blocks background completion",
-  async (stage) => {
-    deferAutomaticAlarms();
+it.each([
+  { stage: "before claim", path: "/user/permissions", occurrence: 1, downloads: 0 },
+  { stage: "during file", path: "/activityFile?", occurrence: 1, downloads: 1 },
+  { stage: "after file", path: "/user/permissions", occurrence: 2, downloads: 1 },
+])(
+  "explicit revocation $stage blocks background completion",
+  async ({ path, occurrence, downloads }) => {
     const f = await fixture();
-    let resume!: () => void;
 
-    const promise = new Promise<void>((resolve) => {
-      resume = resolve;
+    const revoke = vi.fn(async () => {
+      await userStore(env, f.id).revoke();
     });
 
-    const waiting = vi.fn(() => promise);
-    let permissionCalls = 0;
-    const original = required(f.fetcher.getMockImplementation(), "fixture fetch");
-    f.fetcher.mockImplementation(async (input, init) => {
-      const url = requestUrl(input);
+    duringReply(f.fetcher, path, occurrence, revoke);
 
-      if (url.endsWith("/user/permissions")) {
-        permissionCalls++;
-      }
+    await runDurableObjectAlarm(f.store);
 
-      const holdAtStage = {
-        "before claim": permissionCalls === 1 && url.endsWith("/user/permissions"),
-        "during file": url.includes("/activityFile?"),
-        "after file": permissionCalls === 2 && url.endsWith("/user/permissions"),
-      };
-
-      if (holdAtStage[stage]) {
-        await waiting();
-      }
-
-      return original(input, init);
-    });
-    const pending = runDurableObjectAlarm(f.store);
-
-    try {
-      await vi.waitFor(() => expect(waiting).toHaveBeenCalled());
-      await f.store.revoke();
-    } finally {
-      resume();
-    }
-
-    await pending;
+    expect(revoke).toHaveBeenCalledOnce();
     expect(await f.store.isRevoked()).toBe(true);
     expect((await retained(f.store)).counts).toEqual({
       summaries: 0,
@@ -466,90 +466,50 @@ it.each(["before claim", "during file", "after file"] as const)(
       occurrences: 0,
     });
     expect(await f.store.claimActivityFile("123")).toMatchObject({ state: "permission_denied" });
-    expect(
-      f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
-    ).toHaveLength(stage === "before claim" ? 0 : 1);
+    expect(fileDownloads(f.fetcher)).toHaveLength(downloads);
   },
 );
 
-it("a cleared and replaced file cannot receive an old background payload", async () => {
-  deferAutomaticAlarms();
+it("a download started before a clear cannot finish into the file delivered after it", async () => {
   const f = await fixture();
-  let resume!: () => void;
+  const decoded = decodedFile("123");
+  const old = await f.store.claimActivityFile("123");
 
-  const promise = new Promise<void>((resolve) => {
-    resume = resolve;
-  });
+  await f.store.clear();
+  await f.store.ingestActivityFiles([{ ...notification(f.id, "123"), summaryId: "new-delivery" }]);
+  const replacement = await f.store.claimActivityFile("123");
+  expect(replacement).toMatchObject({ state: "claimed", summaryId: "new-delivery" });
 
-  const waiting = vi.fn(() => promise);
-  const original = required(f.fetcher.getMockImplementation(), "fixture fetch");
-  f.fetcher.mockImplementation(async (input, init) => {
-    if (requestUrl(input).includes("/activityFile?")) {
-      await waiting();
-    }
-
-    return original(input, init);
-  });
-  const pending = runDurableObjectAlarm(f.store);
-
-  try {
-    await vi.waitFor(() => expect(waiting).toHaveBeenCalled());
-    await f.store.clear();
-    await f.store.ingestActivityFiles([
-      {
-        ...notification(f.id, "123"),
-        summaryId: "new-delivery",
-        callbackURL:
-          "https://apis.garmin.com/wellness-api/rest/activityFile?id=new-delivery&token=fixture-only",
-      },
-    ]);
-  } finally {
-    resume();
-  }
-
-  await pending;
-  expect(await fileState(f.store)).toEqual({ state: "pending", has_callback: 1 });
-  expect(await f.store.get("dailies", "health")).toBeNull();
   expect(
-    f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
-  ).toHaveLength(1);
+    await f.store.finishActivityFile("123", required(old.version, "old version"), decoded),
+  ).toBeNull();
+  expect(await fileState(f.store)).toEqual({ state: "downloading", has_callback: 0 });
+
+  await f.store.finishActivityFile(
+    "123",
+    required(replacement.version, "replacement version"),
+    decoded,
+  );
+  expect(await f.store.claimActivityFile("123")).toMatchObject({ state: "available" });
 });
 
 it("an intervening foreground claim prevents the alarm from consuming the URL", async () => {
   const f = await fixture();
-  let resume!: () => void;
 
-  const promise = new Promise<void>((resolve) => {
-    resume = resolve;
+  const claim = vi.fn(async () => {
+    expect(await userStore(env, f.id).claimActivityFile("123")).toMatchObject({ state: "claimed" });
   });
 
-  const waiting = vi.fn(() => promise);
-  const original = required(f.fetcher.getMockImplementation(), "fixture fetch");
-  f.fetcher.mockImplementation(async (input, init) => {
-    if (requestUrl(input).endsWith("/user/permissions")) {
-      await waiting();
-    }
+  duringReply(f.fetcher, "/user/permissions", 1, claim);
 
-    return original(input, init);
-  });
-  const pending = runDurableObjectAlarm(f.store);
+  await runDurableObjectAlarm(f.store);
 
-  try {
-    await vi.waitFor(() => expect(waiting).toHaveBeenCalled());
-    expect(await f.store.claimActivityFile("123")).toMatchObject({ state: "claimed" });
-  } finally {
-    resume();
-  }
-
-  await pending;
+  expect(claim).toHaveBeenCalledOnce();
   expect(await fileState(f.store)).toEqual({ state: "downloading", has_callback: 0 });
-  expect(
-    f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
-  ).toHaveLength(0);
+  expect(fileDownloads(f.fetcher)).toHaveLength(0);
 });
 
 it("repeated null authorization exhausts only the event job and preserves the subscription", async () => {
-  deferAutomaticAlarms();
   const f = await fixture();
   await broker.setReplies(f.id, [null]);
 
@@ -601,7 +561,5 @@ it("the shared alarm schedules event backoff before the pending file retry and b
   await makeFileDue(f.store);
   await runDurableObjectAlarm(f.store);
   expect(await f.store.claimActivityFile("123")).toMatchObject({ state: "available" });
-  expect(
-    f.fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("/activityFile?")),
-  ).toHaveLength(1);
+  expect(fileDownloads(f.fetcher)).toHaveLength(1);
 });

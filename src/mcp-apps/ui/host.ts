@@ -4,7 +4,7 @@ import type {
   McpUiToolInputNotification,
 } from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult } from "@modelcontextprotocol/client";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useState } from "react";
 import { z } from "zod";
 
 /** Every Garmin MCP tool returns `{ source, data }`; errors carry one fixed text message. */
@@ -91,6 +91,66 @@ export async function callTool<T>(
   }
 }
 
+/** Whether the sample series behind the charts have arrived. */
+export type Charts = "loading" | "ready" | "unavailable";
+
+export interface ViewData<T> {
+  loaded: Loaded<T>;
+  charts: Charts;
+}
+
+export function chartState(loaded: Loaded<unknown>): Charts {
+  if (loaded.state === "ready") {
+    return "ready";
+  }
+
+  return loaded.state === "loading" ? "loading" : "unavailable";
+}
+
+/** Complete stored data, including every sample, from the tool hosts keep from the model. */
+export function loadViewData<T>(
+  app: App | null,
+  args: ServerToolArguments,
+  schema: z.ZodType<T>,
+): Promise<Loaded<T>> {
+  return callTool(app, "get_garmin_view_data", args, schema);
+}
+
+/** The opening tool result has totals but no samples: show it at once, then load the full data. */
+export function useViewData<T>(
+  opening: Loaded<T>,
+  args: ServerToolArguments | null,
+  schema: z.ZodType<T>,
+): ViewData<T> {
+  const { app, connected } = useHost();
+  const [full, setFull] = useState<Loaded<T>>({ state: "loading" });
+  const load = useEffectEvent(() => loadViewData(app, args ?? {}, schema));
+  const wanted = connected && opening.state === "ready" && args !== null;
+
+  useEffect(() => {
+    let current = true;
+
+    const run = async () => {
+      const loaded = await load();
+
+      if (current) {
+        setFull(loaded);
+      }
+    };
+
+    if (wanted) {
+      run().catch(reportError);
+    }
+
+    return () => {
+      current = false;
+    };
+  }, [wanted]);
+
+  // A failed load keeps the totals on screen.
+  return { loaded: full.state === "ready" ? full : opening, charts: chartState(full) };
+}
+
 /** Tell the model what the user looked at, when the host supports it. Never includes data. */
 export function shareWithModel(app: App | null, text: string): void {
   if (!app?.getHostCapabilities()?.updateModelContext) {
@@ -100,4 +160,4 @@ export function shareWithModel(app: App | null, text: string): void {
   app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => {});
 }
 
-export { Status } from "./status";
+export { ChartsStatus, Status } from "./status";

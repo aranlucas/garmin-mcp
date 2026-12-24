@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import type { Loaded } from "./host";
+import type { Charts, Loaded } from "./host";
 
 interface StatusProps {
   loaded: Loaded<unknown>;
@@ -14,6 +14,18 @@ export function Status({ loaded, what }: StatusProps) {
   ) : (
     <p className="muted" aria-live="polite">
       Loading {what}…
+    </p>
+  );
+}
+
+interface ChartsStatusProps {
+  charts: Charts;
+}
+
+export function ChartsStatus({ charts }: ChartsStatusProps) {
+  return charts === "ready" ? null : (
+    <p className="muted" aria-live="polite">
+      {charts === "loading" ? "Loading charts…" : "Charts are unavailable right now."}
     </p>
   );
 }
