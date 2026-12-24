@@ -24,7 +24,7 @@ it("signs the exact serialized UTF-8 body sent to the callback", async () => {
   const receiver = vi.fn<typeof fetch>().mockImplementation((_input, init) => {
     const headers = Object.fromEntries(new Headers(init?.headers));
     expect(init?.body).toBe(body);
-    expect(init?.redirect).toBe("error");
+    expect(init?.redirect).toBe("manual");
     expect(headers["webhook-id"]).toBe("evt-1");
     expect(headers["x-mcp-subscription-id"]).toBe("sub-1");
     expect(new Webhook(secret).verify(body, headers)).toMatchObject({ eventId: "evt-1" });

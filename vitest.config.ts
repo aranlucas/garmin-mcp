@@ -16,7 +16,36 @@ export default defineConfig({
               serviceBindings: {
                 AUTH: { name: "auth-events-fixture", entrypoint: "GarminTokens" },
               },
+              // Unstubbed requests from the Worker reach this fixture, never the Internet.
+              outboundService: { name: "outbound-fixture" },
               workers: [
+                {
+                  name: "outbound-fixture",
+                  modules: true,
+                  compatibilityDate: "2026-10-21",
+                  // "moved" gives the answer that would be accepted, so a followed redirect shows.
+                  script: `
+                  export default {
+                    async fetch(request) {
+                      const url = new URL(request.url);
+                      if (url.searchParams.get("token") === "redirect" || url.pathname === "/redirect") {
+                        const location = new URL(url);
+                        location.hostname = "moved.example.com";
+                        location.pathname = "/moved";
+                        location.searchParams.set("token", "ok");
+                        return new Response(null, { status: 307, headers: { Location: location.href } });
+                      }
+                      if (url.searchParams.has("id")) {
+                        return new Response(Uint8Array.fromBase64(url.searchParams.get("id")));
+                      }
+                      if (request.method === "POST") {
+                        return Response.json({ challenge: (await request.json()).challenge });
+                      }
+                      return new Response(null, { status: 404 });
+                    },
+                  };
+                `,
+                },
                 {
                   name: "auth-events-fixture",
                   modules: true,

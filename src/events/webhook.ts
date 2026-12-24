@@ -90,7 +90,9 @@ export function postWebhook(
 
   return fetch(callbackUrl(url), {
     method: "POST",
-    redirect: "error",
+    // A redirect can point at an internal address, so callers treat a 3xx as undelivered.
+    // Workers rejects redirect: "error".
+    redirect: "manual",
     signal: AbortSignal.timeout(10_000),
     headers: {
       "Content-Type": "application/json",

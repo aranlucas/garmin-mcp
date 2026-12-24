@@ -116,7 +116,7 @@ async function fixture() {
         : Response.json({ permissions: state.permissions });
     }
 
-    if (init?.redirect !== "error") {
+    if (init?.redirect !== "manual") {
       throw new Error("Unsafe callback redirect policy");
     }
 
