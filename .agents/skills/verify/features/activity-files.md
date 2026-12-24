@@ -30,6 +30,12 @@ tool get_garmin_activity '{"activityId":"501"}' > $EVIDENCE/activity.json; echo 
 jq -c '.result.structuredContent.data.fit | [.availability, .fileSummaryId, (.messages | keys)]' $EVIDENCE/activity.json
 ```
 
+Read its samples. There must be three heart-rate readings of 140:
+
+```sh
+tool get_garmin_samples '{"activityId":"501","metrics":["heartRate"]}' | jq -c '.result.structuredContent.data.series[] | [.metric, .recorded, .points]'
+```
+
 Read the second one twice. The first read says `unavailable` if it did the download itself, or `download_failed` if the background download came first. The second read must say `download_failed`. The summary is there both times:
 
 ```sh

@@ -11,7 +11,7 @@ Create nothing in a real Garmin account: deleted workouts leave broken cards in 
 
 ## Launch
 
-Each run has its own empty state folder. Two runs can share a machine if each sets its own `WEB` and `LOOPBACK` ports first.
+Each run has its own empty state folder. Two runs can share a machine if each sets its own `WEB` and `LOOPBACK` ports first. In one checkout, launch them one after the other: the view build allows one at a time.
 
 ```sh
 export WEB=${WEB:-http://127.0.0.1:5173} LOOPBACK=${LOOPBACK:-http://127.0.0.1:8790} VERIFY_STATE=$(mktemp -d)
