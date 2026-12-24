@@ -11,19 +11,16 @@ const MAX_EXERCISE_ENTRIES = 4_000;
 
 export const MAX_DECODED_FIT_BYTES = 8 * 1024 * 1024;
 
-const jsonRecord = z.record(z.string(), z.json());
+// Message groups only: JSON.parse output needs no deep validation, which dominated decode time.
+const messageGroups = z.record(z.string(), z.array(z.unknown()));
 
 // SDK messages contain 64-bit integers. JSON has no lossless numeric representation
 // for them, so use native JSON serialization with decimal strings at that boundary.
-function fitJson(value: Mesg | FitMessages) {
-  return jsonRecord.parse(
-    JSON.parse(
-      JSON.stringify(
-        value,
-        // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof -- Native JSON replacers visit arbitrary SDK field values, including bigint; decimal strings avoid precision loss.
-        (_key, item: unknown) => (typeof item === "bigint" ? item.toString() : item),
-      ),
-    ),
+function fitJson(value: Mesg | FitMessages): string {
+  return JSON.stringify(
+    value,
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof -- Native JSON replacers visit arbitrary SDK field values, including bigint; decimal strings avoid precision loss.
+    (_key, item: unknown) => (typeof item === "bigint" ? item.toString() : item),
   );
 }
 
@@ -139,7 +136,7 @@ export function decodeActivityFile(input: Uint8Array) {
     mesgDefinitionListener: countRecord,
     mesgListener: (number, message) => {
       countRecord();
-      decodedBytes += Buffer.byteLength(JSON.stringify(fitJson(message)), "utf8");
+      decodedBytes += Buffer.byteLength(fitJson(message), "utf8");
 
       if (decodedBytes > MAX_DECODED_FIT_BYTES) {
         limitExceeded = true;
@@ -187,7 +184,7 @@ export function decodeActivityFile(input: Uint8Array) {
     source: "Garmin Activity API FIT file",
     availability: "available",
     profileVersion: decoded.profileVersion,
-    messages: fitJson(decoded.messages),
+    messages: messageGroups.parse(JSON.parse(fitJson(decoded.messages))),
     strengthAvailability: sets.length > 0 ? "recorded_sets" : "no_recorded_sets",
     sets,
     encoding: {

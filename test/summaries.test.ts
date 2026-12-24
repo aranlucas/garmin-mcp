@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createServer } from "../src/mcp";
 import { userStore } from "../src/push/store";
-import { requestUrl } from "./support";
+import { requestUrl, resultText } from "./support";
 import { receivePush } from "../src/push/handler";
 import { summaryType } from "../src/push/schemas";
 import { z } from "zod";
@@ -159,6 +159,79 @@ it("gathers every day category with health measurements and lightweight activity
   expect(serialized).not.toContain("private-access");
   expect(serialized).not.toContain(id);
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it("replaces intraday samples in day and list text with counts, keeping other measurements", async () => {
+  const { client, store } = await connect(crypto.randomUUID(), ["HEALTH_EXPORT"]);
+  const date = "2026-10-23";
+
+  // Field names from docs/garmin-wellness-openapi.json.
+  const samples = {
+    dailies: { timeOffsetHeartRateSamples: { 15: 75, 30: 76 } },
+    stressDetails: {
+      timeOffsetStressLevelValues: { 0: 18, 180: 51 },
+      timeOffsetBodyBatteryValues: { 0: 55, 180: 56 },
+    },
+    sleeps: {
+      timeOffsetSleepSpo2: { 0: 95, 60: 96 },
+      timeOffsetSleepRespiration: { 60: 15.31, 120: 14.58 },
+    },
+    allDayRespiration: { timeOffsetEpochToBreaths: { 0: 14.63, 60: 14.4 } },
+    pulseox: { timeOffsetSpo2Values: { 0: 94, 60: 98 } },
+    hrv: { hrvValues: { 300: 32, 600: 24 } },
+  };
+
+  const kept = { steps: 123, sleepLevelsMap: { deep: [{ startTimeInSeconds: 1 }] } };
+  const snapshot = { summaryType: "heart_rate", avgValue: 82 };
+
+  await store.ingest(
+    [
+      ...Object.entries(samples),
+      [
+        "healthSnapshot",
+        { summaries: [{ ...snapshot, epochSummaries: { 0: 84, 1: 83 } }] },
+      ] as const,
+    ].map(([type, fields]) => ({
+      type: summaryType.parse(type),
+      summaryId: type,
+      date,
+      receivedAt: Date.now(),
+      data: JSON.stringify({ summaryId: type, ...kept, ...fields }),
+    })),
+  );
+
+  const day = await client.callTool({ name: "get_garmin_day", arguments: { date } });
+
+  for (const [type, fields] of Object.entries(samples)) {
+    const omitted = Object.fromEntries(Object.keys(fields).map((key) => [key, { omitted: 2 }]));
+
+    expect(resultText(day)).toMatchObject({
+      data: { sections: { [type]: { records: [{ summary: { ...kept, ...omitted } }] } } },
+    });
+    expect(day.structuredContent).toMatchObject({
+      data: { sections: { [type]: { records: [{ summary: fields }] } } },
+    });
+  }
+
+  expect(resultText(day)).toHaveProperty(
+    "data.sections.healthSnapshot.records.0.summary.summaries",
+    [{ ...snapshot, epochSummaries: { omitted: 2 } }],
+  );
+
+  const list = { type: "dailies", startDate: date, endDate: date };
+  const listed = await client.callTool({ name: "list_garmin_summaries", arguments: list });
+  expect(resultText(listed)).toMatchObject({
+    data: { records: [{ summary: { ...kept, timeOffsetHeartRateSamples: { omitted: 2 } } }] },
+  });
+
+  for (const call of [
+    { name: "get_garmin_day", arguments: { date, includeSamples: true } },
+    { name: "list_garmin_summaries", arguments: { ...list, includeSamples: true } },
+  ]) {
+    // oxlint-disable-next-line no-await-in-loop -- Sequential calls keep failures attributable.
+    const full = await client.callTool(call);
+    expect(resultText(full)).toEqual(full.structuredContent);
+  }
 });
 
 it.each([

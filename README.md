@@ -45,7 +45,11 @@ Call `get_garmin_day` with:
 
 Each section reports `availability` as `available`, `not_received`, or `permission_denied`. Missing records do not mean zero measurements or activity. Current Health and Activity sharing permissions are checked independently, so an authorized category remains readable when the other is denied. Permission lookup failures return a tool error rather than an empty day.
 
-Records follow the stored Garmin `calendarDate`, or the device-offset local start date when no calendar date was supplied. Receipt timestamps indicate when this connector received the record, not when the measurement happened. Every measurement within the page is preserved; no recovery score or other interpretation is calculated. When a section has `hasMore: true`, continue with `list_garmin_summaries`, passing its type, the requested date as both `startDate` and `endDate`, and `nextOffset` as `offset`.
+Records follow the stored Garmin `calendarDate`, or the device-offset local start date when no calendar date was supplied. Receipt timestamps indicate when this connector received the record, not when the measurement happened. Every measurement within the page is preserved in the structured result; no recovery score or other interpretation is calculated. When a section has `hasMore: true`, continue with `list_garmin_summaries`, passing its type, the requested date as both `startDate` and `endDate`, and `nextOffset` as `offset`.
+
+### Text results leave out raw samples
+
+Each tool result carries the data twice: as structured content and as JSON text. The structured copy is always complete, and the interactive views read it. In the text copy of `get_garmin_day`, `list_garmin_summaries`, `get_garmin_summary` and `get_garmin_activity`, raw sample series such as `timeOffsetHeartRateSamples`, `samples` and `fit.messages.recordMesgs` are replaced with `{ "omitted": <count> }`. That means the samples were recorded but not shown, never that they are missing. Totals, scores, sleep levels, sessions, laps, sets and events stay. Pass `includeSamples: true` to get the complete text. The series are named in [samples.ts](src/samples.ts); unrecognized fields are never trimmed.
 
 ### Review a week
 

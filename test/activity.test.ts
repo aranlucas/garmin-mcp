@@ -7,7 +7,7 @@ import { expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { createServer } from "../src/mcp";
 import { receivePush } from "../src/push/handler";
 import { activityLookupSql, userStore } from "../src/push/store";
-import { requestUrl, recordedFitFixture } from "./support";
+import { requestUrl, recordedFitFixture, resultText } from "./support";
 import { MAX_FIT_BYTES } from "../src/activity/fit";
 
 function fit(
@@ -262,6 +262,58 @@ it("returns all FIT data from get_garmin_summary and retains decoded files large
     fetcher.mock.calls.filter(([input]) => requestUrl(input).includes("activityFile?")),
   ).toHaveLength(1);
 }, 15_000);
+
+it.each([
+  { name: "get_garmin_activity", arguments: { activityId: "123" } },
+  { name: "get_garmin_summary", arguments: { type: "activityDetails", summaryId: "123-detail" } },
+])("leaves samples out of the $name text unless requested", async (call) => {
+  const { client, id } = await connect({
+    fileResponse: () => new Response(recordedFitFixture(300)),
+  });
+
+  await pushFiles(id);
+  const result = await client.callTool(call);
+  const messages = { recordMesgs: { omitted: 300 }, sessionMesgs: [{ totalDistance: 1234.5 }] };
+  const samples = { samples: { omitted: 1 } };
+  const lapMesgs = [{ totalDistance: 1000 }];
+
+  expect(resultText(result)).toMatchObject({
+    data: {
+      fit: { messages: { ...messages, lapMesgs }, sets: [] },
+      ...(call.name === "get_garmin_activity" ? { details: samples } : samples),
+    },
+  });
+  // Interactive views read the structured copy, so it stays complete.
+  expect(result.structuredContent).toHaveProperty(
+    "data.fit.messages.recordMesgs.299.heartRate",
+    140,
+  );
+
+  const full = await client.callTool({
+    ...call,
+    arguments: { ...call.arguments, includeSamples: true },
+  });
+
+  expect(resultText(full)).toEqual(result.structuredContent);
+});
+
+it.each(["TCX", "GPX"])(
+  "reports a %s delivery as unsupported without downloading it",
+  async (fileType) => {
+    const { client, fetcher, id } = await connect();
+    expect((await pushFiles(id, { fileType })).status).toBe(200);
+
+    const result = await client.callTool({
+      name: "get_garmin_activity",
+      arguments: { activityId: "123" },
+    });
+
+    expect(result.structuredContent).toMatchObject({
+      data: { fit: { availability: "unsupported_file_type", sets: [] } },
+    });
+    expect(downloads(fetcher)).toEqual([]);
+  },
+);
 
 it("purges decoded sets on permission withdrawal and rejects late file delivery", async () => {
   const { client, store, id } = await connect();

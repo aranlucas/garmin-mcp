@@ -1,15 +1,21 @@
 import { z } from "zod";
 
-const jsonRecord = z.record(z.string(), z.json());
+// Shallow on purpose: JSON.parse output is already JSON, and walking large sample arrays is slow.
+const storedRecord = z.record(z.string(), z.unknown());
+
+export type StoredRecord = z.infer<typeof storedRecord>;
 
 export function storedJson(text: string) {
-  return jsonRecord.parse(JSON.parse(text));
+  return storedRecord.parse(JSON.parse(text));
 }
 
-export function toolResult<Output extends Record<string, unknown>>(output: Output) {
+export function toolResult<Output extends Record<string, unknown>>(
+  output: Output,
+  text = JSON.stringify(output),
+) {
   return {
     structuredContent: output,
-    content: [{ type: "text" as const, text: JSON.stringify(output) }],
+    content: [{ type: "text" as const, text }],
   };
 }
 

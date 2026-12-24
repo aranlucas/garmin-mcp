@@ -5,6 +5,7 @@ import { decodeClaimedActivityFile, garminActivityId } from "./files";
 import { GarminError } from "../garmin-error";
 import { readFailure, storedJson, toolError, toolResult } from "../tool-result";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
+import { includeSamples, SAMPLES_NOTE, textWithoutSamples } from "../samples";
 import { appMeta } from "../mcp-apps/resources";
 
 type ActivityAccess = {
@@ -47,9 +48,11 @@ export function registerActivityTools(server: McpServer, access: ActivityAccess)
     "get_garmin_activity",
     {
       _meta: appMeta("activity"),
+      title: "Get Garmin activity",
       description:
-        "Get a stored Garmin activity by activityId from list_garmin_summaries, including its summary, JSON details, and all SDK-decoded FIT message types and fields. Includes samples, GPS, sessions, laps, events, device metadata, developer fields, and strength sets when recorded. Uses cached FIT data or downloads a pending received file. Garmin file links expire after 24 hours. Missing data means unavailable, not no activity. Does not fetch historical activities. Source: Garmin Connect.",
-      inputSchema: z.strictObject({ activityId: garminActivityId }),
+        "Get a stored Garmin activity by activityId from list_garmin_summaries, including its summary, JSON details, and all SDK-decoded FIT message types and fields. Includes samples, GPS, sessions, laps, events, device metadata, developer fields, and strength sets when recorded. Uses cached FIT data or downloads a pending received file. Garmin file links expire after 24 hours. Missing data means unavailable, not no activity. Does not fetch historical activities. Source: Garmin Connect." +
+        SAMPLES_NOTE,
+      inputSchema: z.strictObject({ activityId: garminActivityId, includeSamples }),
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -57,14 +60,14 @@ export function registerActivityTools(server: McpServer, access: ActivityAccess)
         openWorldHint: true,
       },
     },
-    async ({ activityId }, ctx) => {
+    async ({ activityId, includeSamples: full }, ctx) => {
       try {
         const signal = ctx.mcpReq.signal;
         await access.permitted(signal);
-        const activity = await access.store.getActivity(activityId);
-        const fit = activity ? await activityFit(access, activityId, signal) : null;
+        const known = await access.store.hasActivity(activityId);
+        const fit = known ? await activityFit(access, activityId, signal) : null;
         // Re-read after download: deletion or withdrawal during I/O must not return old summaries.
-        const current = activity ? await access.store.getActivity(activityId) : null;
+        const current = known ? await access.store.getActivity(activityId) : null;
 
         const output = {
           source: "Garmin Connect",
@@ -78,7 +81,7 @@ export function registerActivityTools(server: McpServer, access: ActivityAccess)
             : null,
         };
 
-        return toolResult(output);
+        return full ? toolResult(output) : toolResult(output, textWithoutSamples(output));
       } catch (error) {
         return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
       }

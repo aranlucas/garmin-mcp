@@ -67,6 +67,13 @@ it("serves each view as one self-contained, network-free MCP Apps resource", asy
   expect(fetcher).not.toHaveBeenCalled();
 });
 
+it("gives every tool a human-readable title", async () => {
+  const { client } = await connect();
+  const { tools } = await client.listTools();
+
+  expect(tools.filter((tool) => !tool.title).map((tool) => tool.name)).toEqual([]);
+});
+
 it("advertises the view URI for each app-enabled tool using both MCP Apps metadata keys", async () => {
   const { client } = await connect();
   const { tools } = await client.listTools();

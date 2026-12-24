@@ -1,3 +1,6 @@
+import type { Client } from "@modelcontextprotocol/client";
+import { z } from "zod";
+
 /** Fails the current test when a value the scenario depends on is missing. */
 export function required<T>(value: T | null | undefined, label: string): T {
   if (value === null || value === undefined) {
@@ -5,6 +8,13 @@ export function required<T>(value: T | null | undefined, label: string): T {
   }
 
   return value;
+}
+
+const textResult = z.object({ content: z.tuple([z.object({ text: z.string() })]) });
+
+/** The JSON a text-only client reads from a tool result. */
+export function resultText(result: Awaited<ReturnType<Client["callTool"]>>) {
+  return z.record(z.string(), z.json()).parse(JSON.parse(textResult.parse(result).content[0].text));
 }
 
 export function requestUrl(input: RequestInfo | URL): string {
