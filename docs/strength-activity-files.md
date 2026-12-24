@@ -6,6 +6,8 @@
 
 The receiver preserves Garmin-supplied JSON exercise/set fields. FIT decoding supplies recorded details that may be absent from that JSON. Matching uses Garmin's explicit activity ID, not time proximity or summary-ID suffixes. Imported summaries can use a subsequently received file for the same activity ID, but the connector cannot request historical files through Starter.
 
+These reads return every decoded message except sample series, such as `recordMesgs`. `samplesAvailable` names the series, and `get_garmin_samples` reads chosen metrics over a chosen range.
+
 ## Delivery and retrieval
 
 The implementation was checked against the approved [Activity API 2.0 reference](https://developerportal.garmin.com/content/activity-api), section 6.4, and the [OAuth2 specification](https://developerportal.garmin.com/content/garmin-connect-oauth-specification-0), section 4, through the signed-in developer portal on October 24, 2026. Garmin documents file metadata delivery, an explicit activity ID, the HTTPS business activity-file callback, and one-use downloads expiring after 24 hours. Its current Starter tier includes these file notifications.

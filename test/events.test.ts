@@ -1096,3 +1096,17 @@ it("refuses a 51st subscription but renews an existing one at capacity", async (
   expect(renewed.id).toBe(first.id);
   expect(Date.parse(renewed.refreshBefore)).toBeGreaterThan(Date.parse(first.refreshBefore));
 });
+
+it("removes a subscription whose stored signing secret cannot be opened, without calling back", async () => {
+  const f = await fixture();
+  await f.subscribe();
+  await f.push({ activities: [f.activity()] });
+  await runInDurableObject(f.store, (_instance, context) =>
+    context.storage.sql.exec("UPDATE event_subscriptions SET secret='corrupt'").toArray(),
+  );
+  await f.flush();
+
+  expect(f.deliveries).toEqual([]);
+  expect(await f.count("event_subscriptions")).toBe(0);
+  expect(await f.count("event_deliveries")).toBe(0);
+});

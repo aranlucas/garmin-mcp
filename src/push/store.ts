@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { summaryPermission, type SummaryType, type StoredSummary } from "./schemas";
+import { isActivityType, summaryPermission, type SummaryType, type StoredSummary } from "./schemas";
 import { GarminEvents } from "../events/store";
 import { logEvent, type IngestDiagnostic } from "../events/diagnostics";
 import { ActivityFiles } from "../activity/store";
@@ -19,14 +19,18 @@ type DataRow = { data: string };
 
 type ReceivedRow = DataRow & { received_at: number; date: string };
 
+type DayRow = { id: string; received_at: number; data: string | null };
+
 type CoverageRow = { type: SummaryType; date: string; count: number };
 
 type ValueRow = { value: number };
 
 type TypeRow = { type: SummaryType };
 
-export const activityLookupSql =
-  "SELECT type,data FROM summaries WHERE type IN ('activities','manuallyUpdatedActivities','activityDetails') AND CAST(json_extract(data,'$.activityId') AS TEXT)=? ORDER BY received_at DESC";
+const ACTIVITY_MATCH =
+  "FROM summaries WHERE type IN ('activities','manuallyUpdatedActivities','activityDetails') AND CAST(json_extract(data,'$.activityId') AS TEXT)=?";
+
+export const activityLookupSql = `SELECT type,data ${ACTIVITY_MATCH} ORDER BY received_at DESC`;
 
 type ActivitySummaryRow = DataRow & { type: string };
 
@@ -180,12 +184,51 @@ export class GarminUserData extends DurableObject<Env> {
 
     return { revoked: this.isRevoked(), counts };
   }
+  /** One page per category for a single date, read with the revocation flag in one snapshot.
+   * Activity rows carry only their activityId as JSON text, never samples. */
+  day(types: readonly SummaryType[], date: string, limit: number) {
+    if (this.isRevoked()) {
+      return { revoked: true, sections: [] };
+    }
+
+    const sections = types.map((type) => {
+      const column = isActivityType(type) ? "data->'$.activityId'" : "data";
+
+      const rows = this.ctx.storage.sql
+        .exec<DayRow>(
+          `SELECT id,received_at,${column} AS data FROM summaries WHERE type=? AND date=? ORDER BY id LIMIT ?`,
+          type,
+          date,
+          limit + 1,
+        )
+        .toArray();
+
+      return {
+        type,
+        records: rows.slice(0, limit).map((row) => ({
+          summaryId: row.id,
+          receivedAt: new Date(row.received_at).toISOString(),
+          json: row.data,
+        })),
+        hasMore: rows.length > limit,
+      };
+    });
+
+    return { revoked: false, sections };
+  }
   get(type: SummaryType, id: string) {
     const row = this.ctx.storage.sql
       .exec<DataRow>("SELECT data FROM summaries WHERE type=? AND id=?", type, id)
       .toArray()[0];
 
     return row?.data ?? null;
+  }
+  /** Whether getActivity() has anything to return, without loading its payloads. */
+  hasActivity(activityId: string) {
+    return (
+      this.ctx.storage.sql.exec(`SELECT 1 ${ACTIVITY_MATCH} LIMIT 1`, activityId).toArray().length >
+        0 || this.files.has(activityId)
+    );
   }
   getActivity(activityId: string) {
     const rows = this.ctx.storage.sql

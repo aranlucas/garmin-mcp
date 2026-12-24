@@ -14,11 +14,15 @@ import {
   type Measure,
 } from "./format";
 import {
-  callTool,
+  ChartsStatus,
+  chartState,
+  loadViewData,
   readResult,
   shareWithModel,
   Status,
   useHost,
+  useViewData,
+  type Charts,
   type Loaded,
   type ViewProps,
 } from "./host";
@@ -95,6 +99,8 @@ type Timed = {
 };
 
 type PanelProps = { data: DayData; onOpen: (activityId: string) => void };
+
+type DayPanelProps = PanelProps & { charts: Charts };
 
 type Domain = [number, number];
 
@@ -268,7 +274,7 @@ function DaySections({ data, onOpen }: PanelProps) {
   );
 }
 
-function DayPanel({ data, onOpen }: PanelProps) {
+function DayPanel({ data, charts, onOpen }: DayPanelProps) {
   const d = latest(data, "dailies", daily);
   const night = latest(data, "sleeps", sleep);
   const variability = latest(data, "hrv", hrv);
@@ -359,6 +365,7 @@ function DayPanel({ data, onOpen }: PanelProps) {
         <Stat label="Active calories" value={count(d?.activeKilocalories)} unit="kcal" />
       </div>
 
+      <ChartsStatus charts={charts} />
       <LineChart
         label="Heart rate (bpm)"
         summary={heartRange}
@@ -392,9 +399,13 @@ function DayPanel({ data, onOpen }: PanelProps) {
   );
 }
 
+type DayScreen = { kind: "day"; date: string; loaded: Loaded<DayData> };
+
+/** Null is the day this view opened with, whose charts may still be loading. */
 type Screen =
-  | { kind: "day"; date?: string; loaded: Loaded<DayData> }
-  | { kind: "activity"; day: Loaded<DayData>; loaded: Loaded<ActivityData | null> };
+  | DayScreen
+  | { kind: "activity"; day: DayScreen | null; loaded: Loaded<ActivityData | null> }
+  | null;
 
 type ActivityDetailProps = { loaded: Loaded<ActivityData | null>; onBack: () => void };
 
@@ -409,7 +420,7 @@ function ActivityDetail({ loaded, onBack }: ActivityDetailProps) {
       </header>
       {loaded.state === "ready" ? (
         loaded.data ? (
-          <ActivityPanel data={loaded.data} />
+          <ActivityPanel data={loaded.data} charts="ready" />
         ) : (
           <p className="muted">This activity has not been received from Garmin.</p>
         )
@@ -423,14 +434,21 @@ function ActivityDetail({ loaded, onBack }: ActivityDetailProps) {
 export function DayView({ tool }: ViewProps) {
   const { app, context } = useHost();
   const navigation = useRef(0);
-  const [screen, setScreen] = useState<Screen | null>(null);
-  const current: Screen = screen ?? { kind: "day", loaded: readResult(tool.result, dayData) };
+  const [screen, setScreen] = useState<Screen>(null);
+  const result = readResult(tool.result, dayData);
+
+  const opening = useViewData(
+    result,
+    result.state === "ready" ? { date: result.data.date } : null,
+    dayData,
+  );
+
   const input = z.object({ date: z.string() }).safeParse(tool.input);
 
   const goTo = async (date: string) => {
     const request = ++navigation.current;
     setScreen({ kind: "day", date, loaded: { state: "loading" } });
-    const loaded = await callTool(app, "get_garmin_day", { date }, dayData);
+    const loaded = await loadViewData(app, { date }, dayData);
 
     if (request !== navigation.current) {
       return;
@@ -440,32 +458,33 @@ export function DayView({ tool }: ViewProps) {
     shareWithModel(app, `The user is viewing their Garmin day ${date} in the day view.`);
   };
 
-  if (current.kind === "activity") {
+  if (screen?.kind === "activity") {
     const back = () => {
       navigation.current++;
-      setScreen({ kind: "day", loaded: current.day });
+      setScreen(screen.day);
     };
 
-    return <ActivityDetail loaded={current.loaded} onBack={back} />;
+    return <ActivityDetail loaded={screen.loaded} onBack={back} />;
   }
 
-  const loaded = current.loaded;
+  const loaded = screen?.loaded ?? opening.loaded;
+  const charts = screen ? chartState(screen.loaded) : opening.charts;
 
   const date =
     loaded.state === "ready"
       ? loaded.data.date
-      : (current.date ?? (input.success ? input.data.date : undefined));
+      : (screen?.date ?? (input.success ? input.data.date : undefined));
 
   const open = async (activityId: string) => {
     const request = ++navigation.current;
-    setScreen({ kind: "activity", day: loaded, loaded: { state: "loading" } });
-    const activity = await callTool(app, "get_garmin_activity", { activityId }, activityData);
+    setScreen({ kind: "activity", day: screen, loaded: { state: "loading" } });
+    const activity = await loadViewData(app, { activityId }, activityData);
 
     if (request !== navigation.current) {
       return;
     }
 
-    setScreen({ kind: "activity", day: loaded, loaded: activity });
+    setScreen({ kind: "activity", day: screen, loaded: activity });
     shareWithModel(app, `The user opened Garmin activity ${activityId} from the day view.`);
   };
 
@@ -505,6 +524,7 @@ export function DayView({ tool }: ViewProps) {
       {loaded.state === "ready" ? (
         <DayPanel
           data={loaded.data}
+          charts={charts}
           onOpen={(id) => {
             open(id).catch(reportError);
           }}

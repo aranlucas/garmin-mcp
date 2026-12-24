@@ -10,7 +10,7 @@ test("Back to day ignores a late activity reply", async ({ app, browser, screen 
   const context = browser.locator("#context li");
 
   await view.getByRole("button", { name: "Open activity 20261020 →" }).tap();
-  await expect(calls).toHaveText(["get_garmin_activity 20261020"]);
+  await expect(calls).toHaveText(["get_garmin_view_data 20261020"]);
   await view.getByRole("button", { name: "← Back to day" }).tap();
   await expect(view.getByRole("heading", { level: 1 })).toContainText("October 20");
   await screen.getByRole("button", { name: replies }).tap();
@@ -42,7 +42,7 @@ test("day paging requests consecutive dates while replies are pending", async ({
 
   const requests = await calls.allTextContents();
 
-  expect(requests).toEqual(["get_garmin_day 2026-10-19", "get_garmin_day 2026-10-18"]);
+  expect(requests).toEqual(["get_garmin_view_data 2026-10-19", "get_garmin_view_data 2026-10-18"]);
   await expect(view.getByRole("heading", { level: 1 })).toContainText("October 18");
   await expect(view.getByRole("button", { name: "Open activity 20261018 →" })).toBeVisible();
   await expect(browser.locator("#context li").last()).toContainText("2026-10-18");
@@ -102,7 +102,7 @@ test("paging after a failed day request keeps the selected date", async ({
 
   const requests = await calls.allTextContents();
 
-  expect(requests).toEqual(["get_garmin_day 2026-10-19", "get_garmin_day 2026-10-18"]);
+  expect(requests).toEqual(["get_garmin_view_data 2026-10-19", "get_garmin_view_data 2026-10-18"]);
   await expect(view.getByRole("heading", { level: 1 })).toContainText("October 18");
   await expect(view.getByRole("button", { name: "Open activity 20261018 →" })).toBeVisible();
 });
