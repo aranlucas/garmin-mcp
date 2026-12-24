@@ -22,6 +22,8 @@ pnpm dev
 pnpm check                  # same checks as CI, with fake credentials
 ```
 
+`pnpm dev` gets a development `GARMIN_PUSH_TOKEN` from Infisical, using a login in the maintainer's macOS Keychain ([`.env.schema`](.env.schema)). Without that login, use any random value of at least 32 characters: `NO_INFISICAL=true GARMIN_PUSH_TOKEN=... pnpm dev`. Never use the production token locally. A `.dev.vars` file replaces these values, so delete an old one.
+
 `docs/garmin-*-openapi.json` are API-generation inputs. Run `pnpm generate:api` after changing them.
 
 ## Configuration and deployment
