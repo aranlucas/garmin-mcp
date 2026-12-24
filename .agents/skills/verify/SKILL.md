@@ -80,7 +80,8 @@ Everything goes to `$EVIDENCE`, outside the repository. Keep each command's outp
 ## Clean up
 
 ```sh
-kill $WEB_PID $LOOPBACK_PID; wait $WEB_PID $LOOPBACK_PID
+kill $WEB_PID; wait $WEB_PID   # one at a time: servers that stop together can leave a route entry behind
+kill $LOOPBACK_PID; wait $LOOPBACK_PID
 portless list --json   # expect no routes
 portless proxy stop
 rm -rf "${RUN:?}"
