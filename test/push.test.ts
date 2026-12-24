@@ -6,7 +6,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject, runDurableObjectAlarm, evictDurableObject } from "cloudflare:test";
 import { expect, it, vi } from "vitest";
 import { receivePush } from "../src/push/handler";
-import { userStore } from "../src/push/store";
+import { knownSummarySql, userStore } from "../src/push/store";
 import { summaryDate, summary } from "../src/push/schemas";
 
 function push(body: z.infer<ReturnType<typeof z.json>>, credential = env.GARMIN_PUSH_TOKEN) {
@@ -232,6 +232,27 @@ it("keeps one epoch per activity type for the same window and replaces only a re
   expect(stored).toContain("walk-2");
   expect(stored).toContain("still-1");
   expect(stored).not.toContain("walk-1");
+});
+
+it("checks for an earlier delivery without reading the rest of the stored history", async () => {
+  const id = crypto.randomUUID();
+
+  const stored = Array.from({ length: 200 }, (_, i) => ({
+    ...record(id, `epoch-${i}`),
+    startTimeInSeconds: 1792713600 + i * 900,
+  }));
+
+  expect((await push({ epochs: stored })).status).toBe(200);
+
+  const rowsRead = await runInDurableObject(userStore(env, id), (_instance, state) => {
+    const lookup = state.storage.sql.exec(knownSummarySql, "epochs", "new", "epochs", 1);
+    expect(lookup.toArray()).toEqual([]);
+
+    return lookup.rowsRead;
+  });
+
+  // One probe per index at most, however many epochs are stored.
+  expect(rowsRead).toBeLessThanOrEqual(2);
 });
 
 it("withdraws only the affected data category and ignores stale permission events", async () => {

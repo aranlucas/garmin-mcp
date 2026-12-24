@@ -32,6 +32,11 @@ const ACTIVITY_MATCH =
 
 export const activityLookupSql = `SELECT type,data ${ACTIVITY_MATCH} ORDER BY received_at DESC`;
 
+// Two indexed lookups. Joined with OR, SQLite walked every stored summary of the type for each
+// delivered record. A null start time matches nothing.
+export const knownSummarySql =
+  "SELECT 1 FROM summaries WHERE type=? AND id=? UNION ALL SELECT 1 FROM summaries WHERE type=? AND start_time=? LIMIT 1";
+
 type ActivitySummaryRow = DataRow & { type: string };
 
 type ActivityOwner = { subject: string; garmin_id: string };
@@ -92,13 +97,7 @@ export class GarminUserData extends DurableObject<Env> {
 
         const known =
           this.ctx.storage.sql
-            .exec(
-              "SELECT id FROM summaries WHERE type=? AND (id=? OR (? IS NOT NULL AND start_time=?)) LIMIT 1",
-              row.type,
-              row.summaryId,
-              row.startTime ?? null,
-              row.startTime ?? null,
-            )
+            .exec(knownSummarySql, row.type, row.summaryId, row.type, row.startTime ?? null)
             .toArray().length > 0;
 
         if (row.startTime !== undefined) {
