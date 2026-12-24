@@ -5,7 +5,7 @@ description: Verify garmin-mcp by running the Worker locally, driving its MCP to
 
 # Verify garmin-mcp
 
-`pnpm check` covers the suites. This drives the running Worker the way an MCP client and Garmin do, with fake credentials. `e2e/verify/local-issuer.ts` signs the token, receives webhooks and serves activity files on loopback. `e2e/verify/worker.ts` stubs the rest of Garmin's API and Auth's token broker. Run everything from the repository root, in one shell.
+`pnpm check` covers the suites. This drives the running Worker the way an MCP client and Garmin do, with fake credentials. `e2e/verify/local-issuer.ts` stands in for Auth, including its Garmin token endpoint, receives webhooks and serves activity files on loopback. `e2e/verify/worker.ts` stubs the rest of Garmin's API. Run everything from the repository root, in one shell.
 
 Create nothing in a real Garmin account: deleted workouts leave broken cards in Garmin Connect.
 
@@ -72,6 +72,8 @@ received() { curl -s $LOOPBACK/requests | tee $EVIDENCE/requests.json | jq -c '.
 Inspector exit codes: 0 success, 3 auth, 4 unreachable, 5 the tool returned an error, 6 `--strict` found an unportable schema.
 
 Any other Garmin endpoint answers 502 from the stub. To exercise a workout tool, add its response to `e2e/verify/worker.ts`.
+
+To see a failed Garmin link, set Auth's answer to `not_connected`, `reauth_required` or `unavailable`, then back to `linked`: `curl -s "$LOOPBACK/garmin-link?state=unavailable"`. `/mcp` must answer 409, 409 and 503, never 401.
 
 ## Evidence
 

@@ -1,7 +1,7 @@
 /* oxlint-disable no-await-in-loop -- Each invalid token is verified separately to identify the failing policy. */
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
-import type { garminCredential } from "../src/auth";
+import type { GarminCredential } from "../src/auth";
 import { env } from "cloudflare:workers";
 import {
   createExecutionContext,
@@ -14,6 +14,7 @@ import { assert, beforeAll, afterEach, expect, it, onTestFinished, vi } from "vi
 import { Webhook } from "standardwebhooks";
 import { userStore } from "../src/push/store";
 import worker from "../src/index";
+import { authReply, replies, stubFetch } from "./auth-gateway";
 import { requestUrl } from "./support";
 import { receivePush } from "../src/push/handler";
 
@@ -46,24 +47,18 @@ const jwt = (subject = "auth-alice") =>
     .setExpirationTime("15m")
     .sign(privateKey);
 
-function bindings(token: z.infer<typeof garminCredential> | null) {
-  return {
-    ...env,
-    AUTH: {
-      fetch: env.AUTH.fetch.bind(env.AUTH),
-      connect: env.AUTH.connect.bind(env.AUTH),
-      accessToken: vi.fn().mockResolvedValue(token),
-    },
-  };
+/** Link every caller to one Garmin credential. */
+function link(credential: GarminCredential) {
+  authReply.mockImplementation(replies.linked(credential));
 }
 
-function send(path: string, init?: RequestInit, config = env) {
-  return dispatch(new Request(base + path, init), config);
+function send(path: string, init?: RequestInit) {
+  return dispatch(new Request(base + path, init));
 }
 
-async function dispatch(request: Request, config: Env) {
+async function dispatch(request: Request) {
   const ctx = createExecutionContext();
-  const response = await worker.fetch(request, config, ctx);
+  const response = await worker.fetch(request, env, ctx);
   await waitOnExecutionContext(ctx);
 
   return response;
@@ -86,11 +81,7 @@ async function connectClient(handle: (request: Request) => Promise<Response>) {
   return client;
 }
 
-function accountRequest(
-  method: "resources/list" | "resources/read",
-  config: Env,
-  authorization?: string,
-) {
+function accountRequest(method: "resources/list" | "resources/read", authorization?: string) {
   const headers = new Headers({
     "Content-Type": "application/json",
     Accept: "application/json, text/event-stream",
@@ -115,36 +106,31 @@ function accountRequest(
     headers.set("Mcp-Name", "garmin://account");
   }
 
-  return send(
-    "/mcp",
-    {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method,
-        params,
-      }),
-    },
-    config,
-  );
+  return send("/mcp", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params,
+    }),
+  });
 }
 
 // Run before any test warms the Worker's signing-key cache.
 it("returns a service error when Auth signing keys cannot be fetched", async () => {
-  const config = bindings(null);
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
-  vi.stubGlobal("fetch", fetcher);
+  stubFetch(fetcher);
 
-  const response = await accountRequest("resources/list", config, await jwt());
+  const response = await accountRequest("resources/list", await jwt());
 
   expect(fetcher.mock.calls.map(([input]) => requestUrl(input))).toEqual([
     `${env.AUTH_ISSUER}/jwks`,
   ]);
   expect(response.status).toBe(503);
   expect(response.headers.get("WWW-Authenticate")).toBeNull();
-  expect(config.AUTH.accessToken).not.toHaveBeenCalled();
+  expect(authReply).not.toHaveBeenCalled();
 });
 
 it("lists and reads the authenticated Garmin account without another upstream lookup", async () => {
@@ -154,16 +140,16 @@ it("lists and reads the authenticated Garmin account without another upstream lo
     return Promise.resolve(Response.json({ keys: [{ ...jwk, kid: "fixture", alg: "RS256" }] }));
   });
 
-  vi.stubGlobal("fetch", fetcher);
+  stubFetch(fetcher);
 
-  const config = bindings({
+  link({
     accessToken: "private-account-resource-token",
     expiresAt: Date.now() + 60_000,
     garminUserId: "garmin-http-account",
   });
 
   const token = await jwt();
-  const listed = await accountRequest("resources/list", config, token);
+  const listed = await accountRequest("resources/list", token);
   expect(listed.status).toBe(200);
   expect(await listed.json()).toMatchObject({
     result: {
@@ -175,7 +161,7 @@ it("lists and reads the authenticated Garmin account without another upstream lo
       ],
     },
   });
-  const read = await accountRequest("resources/read", config, token);
+  const read = await accountRequest("resources/read", token);
   const text = await read.text();
   expect(read.status, text).toBe(200);
   expect(JSON.parse(text)).toMatchObject({
@@ -194,7 +180,7 @@ it("lists and reads the authenticated Garmin account without another upstream lo
   expect(text).not.toContain("private-account-resource-token");
   expect(text).not.toContain("auth-alice");
   expect(text).not.toContain(token);
-  expect(config.AUTH.accessToken.mock.calls).toEqual([["auth-alice"], ["auth-alice"]]);
+  expect(authReply.mock.calls).toEqual([["auth-alice"], ["auth-alice"]]);
   expect(
     fetcher.mock.calls.every(([input]) => requestUrl(input) === `${env.AUTH_ISSUER}/jwks`),
   ).toBe(true);
@@ -203,81 +189,88 @@ it("lists and reads the authenticated Garmin account without another upstream lo
 it.each(["resources/list", "resources/read"] as const)(
   "requires authentication before %s can expose account metadata",
   async (method) => {
-    const config = bindings({
+    link({
       accessToken: "private-account-resource-token",
       expiresAt: Date.now() + 60_000,
       garminUserId: "garmin-http-account",
     });
 
     for (const token of [undefined, "invalid-token"]) {
-      const response = await accountRequest(method, config, token);
+      const response = await accountRequest(method, token);
       expect(response.status).toBe(401);
       expect(response.headers.get("Cache-Control")).toBe("no-store");
       expect(await response.text()).toBe("");
     }
 
-    expect(config.AUTH.accessToken).not.toHaveBeenCalled();
+    expect(authReply).not.toHaveBeenCalled();
   },
 );
 
+const outage = {
+  status: 503,
+  code: "unavailable",
+  error: "Garmin access could not be checked. Your Garmin link is unchanged. Retry shortly.",
+};
+
 it.each([
-  { name: "unavailable or unlinked", credential: null },
   {
-    name: "expired",
-    credential: { accessToken: "private-expired-token", expiresAt: 1, garminUserId: "old-account" },
+    name: "a missing link",
+    reply: replies.notConnected,
+    status: 409,
+    code: "not_connected",
+    error: "Garmin is not linked. Link Garmin in Auth, then try again.",
   },
-  { name: "missing account ID", credential: { accessToken: "private-token", expiresAt: 9e12 } },
   {
-    name: "empty account ID",
-    credential: { accessToken: "private-token", expiresAt: 9e12, garminUserId: "" },
+    name: "a link that needs reconnecting",
+    reply: replies.reauthRequired,
+    status: 409,
+    code: "reauth_required",
+    error: "Garmin needs to be reconnected. Reconnect Garmin in Auth, then try again.",
   },
-])("does not expose an account for $name credentials", async ({ credential }) => {
-  vi.stubGlobal(
-    "fetch",
+  { name: "an outage", reply: replies.outage, ...outage },
+  { name: "a refused machine client", reply: replies.status(401), ...outage },
+  { name: "a failed connection", reply: replies.networkError, ...outage },
+  {
+    name: "an expired token",
+    reply: replies.linked({ accessToken: "private-token", expiresAt: 1, garminUserId: "old" }),
+    ...outage,
+  },
+  {
+    name: "a missing account ID",
+    reply: replies.linked({ accessToken: "private-token", expiresAt: 9e12 }),
+    ...outage,
+  },
+  {
+    name: "an empty account ID",
+    reply: replies.linked({ accessToken: "private-token", expiresAt: 9e12, garminUserId: "" }),
+    ...outage,
+  },
+])("tells the MCP client about $name without challenging its token", async (expected) => {
+  stubFetch(
     vi.fn(() =>
       Promise.resolve(Response.json({ keys: [{ ...jwk, kid: "fixture", alg: "RS256" }] })),
     ),
   );
-  const config = bindings(null);
-  config.AUTH.accessToken.mockResolvedValue(credential);
-  const response = await accountRequest("resources/read", config, await jwt());
-  expect(response.status).toBe(503);
+  authReply.mockImplementation(expected.reply);
+
+  const response = await accountRequest("resources/read", await jwt());
+
+  expect(authReply).toHaveBeenCalledWith("auth-alice");
+  expect(response.status).toBe(expected.status);
+  // A challenge would send the client to sign in again, which cannot fix any of these.
   expect(response.headers.get("WWW-Authenticate")).toBeNull();
   expect(response.headers.get("Cache-Control")).toBe("no-store");
-  expect(await response.json()).toEqual({
-    error:
-      "Garmin access is unavailable. Retry shortly. If Garmin is disconnected, reconnect it in Auth.",
-  });
-});
-
-it("does not challenge the MCP token when the Garmin broker throws", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() =>
-      Promise.resolve(Response.json({ keys: [{ ...jwk, kid: "fixture", alg: "RS256" }] })),
-    ),
-  );
-  const config = bindings(null);
-  config.AUTH.accessToken.mockRejectedValue(new Error("private broker failure"));
-
-  const response = await accountRequest("resources/list", config, await jwt());
-
-  expect(config.AUTH.accessToken).toHaveBeenCalledWith("auth-alice");
-  expect(response.status).toBe(500);
-  expect(response.headers.get("WWW-Authenticate")).toBeNull();
-  expect(await response.json()).toEqual({ error: "Internal server error" });
+  expect(await response.json()).toEqual({ code: expected.code, error: expected.error });
 });
 
 it("isolates account resources across HTTP callers and rechecks a disconnected link", async () => {
-  vi.stubGlobal(
-    "fetch",
+  stubFetch(
     vi.fn(() =>
       Promise.resolve(Response.json({ keys: [{ ...jwk, kid: "fixture", alg: "RS256" }] })),
     ),
   );
-  const config = bindings(null);
-  config.AUTH.accessToken.mockImplementation((subject: string) =>
-    Promise.resolve({
+  authReply.mockImplementation((subject: string) =>
+    Response.json({
       accessToken: `private-${subject}`,
       expiresAt: Date.now() + 60_000,
       garminUserId: subject === "auth-alice" ? "garmin-alice" : "garmin-bob",
@@ -287,8 +280,8 @@ it("isolates account resources across HTTP callers and rechecks a disconnected l
   const bobToken = await jwt("auth-bob");
 
   const [alice, bob] = await Promise.all([
-    accountRequest("resources/read", config, aliceToken),
-    accountRequest("resources/read", config, bobToken),
+    accountRequest("resources/read", aliceToken),
+    accountRequest("resources/read", bobToken),
   ]);
 
   const aliceText = await alice.text();
@@ -300,9 +293,9 @@ it("isolates account resources across HTTP callers and rechecks a disconnected l
   expect(bobText).toContain("garmin-bob");
   expect(bobText).not.toContain("garmin-alice");
   expect(aliceText + bobText).not.toContain("private-");
-  config.AUTH.accessToken.mockResolvedValue(null);
-  const disconnected = await accountRequest("resources/read", config, aliceToken);
-  expect(disconnected.status).toBe(503);
+  authReply.mockImplementation(replies.notConnected);
+  const disconnected = await accountRequest("resources/read", aliceToken);
+  expect(disconnected.status).toBe(409);
   expect(disconnected.headers.get("WWW-Authenticate")).toBeNull();
 });
 
@@ -339,8 +332,7 @@ it("advertises shared Auth and rejects unauthenticated, legacy-key and retired i
 });
 
 it("verifies signed Auth tokens and serves the merged catalog over actual MCP HTTP", async () => {
-  vi.stubGlobal(
-    "fetch",
+  stubFetch(
     vi.fn((input: RequestInfo | URL) => {
       if (requestUrl(input) === "https://apis.garmin.com/partner-gateway/rest/user/permissions") {
         return Promise.resolve(
@@ -356,7 +348,7 @@ it("verifies signed Auth tokens and serves the merged catalog over actual MCP HT
     }),
   );
 
-  const config = bindings({
+  link({
     accessToken: "private-garmin-token",
     expiresAt: Date.now() + 3600000,
     garminUserId: "garmin-alice",
@@ -365,7 +357,7 @@ it("verifies signed Auth tokens and serves the merged catalog over actual MCP HT
   let discovery: Response | undefined;
 
   const client = await connectClient(async (request) => {
-    const response = await dispatch(request, config);
+    const response = await dispatch(request);
 
     // client.discover() omits resultType and the OpenAI events capability.
     if (request.headers.get("Mcp-Method") === "server/discover") {
@@ -425,14 +417,13 @@ it.each([
   { name: "a DPoP key binding", fields: { cnf: { jkt: "fixture-thumbprint" } }, status: 401 },
   { name: "a malformed scope claim", fields: { scope: "garmin:access  email" }, status: 401 },
 ])("checks Auth exchange-shaped tokens with $name", async ({ fields, status }) => {
-  vi.stubGlobal(
-    "fetch",
+  stubFetch(
     vi.fn(() =>
       Promise.resolve(Response.json({ keys: [{ ...jwk, kid: "fixture", alg: "RS256" }] })),
     ),
   );
 
-  const config = bindings({
+  link({
     accessToken: "private-garmin-token",
     expiresAt: Date.now() + 3600000,
     garminUserId: "garmin-alice",
@@ -441,7 +432,7 @@ it.each([
   // Match Auth's RFC 8693 output; the real exchange and its consent checks live in Auth.
   const token = await new SignJWT({
     sub: "auth-alice",
-    iss: config.AUTH_ISSUER,
+    iss: env.AUTH_ISSUER,
     aud: `${base}/mcp`,
     scope: "garmin:access",
     client_id: "exchange-service",
@@ -454,19 +445,15 @@ it.each([
     .setProtectedHeader({ alg: "RS256", kid: "fixture", typ: "at+jwt" })
     .sign(privateKey);
 
-  const response = await send(
-    "/mcp",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `bearer ${token}`,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  const response = await send("/mcp", {
+    method: "POST",
+    headers: {
+      Authorization: `bearer ${token}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
     },
-    config,
-  );
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
 
   const challenge = response.headers.get("WWW-Authenticate");
 
@@ -482,7 +469,7 @@ it.each([
 
   expect(response.status).toBe(status);
   expect(challenge?.split(", ") ?? []).toEqual(status === 200 ? [] : expectedParameters);
-  expect(config.AUTH.accessToken.mock.calls).toEqual(status === 200 ? [["auth-alice"]] : []);
+  expect(authReply.mock.calls).toEqual(status === 200 ? [["auth-alice"]] : []);
   expect((await response.text()).includes('"list_garmin_summaries"')).toBe(status === 200);
 });
 
@@ -538,37 +525,32 @@ it.each([`/webhook/garmin/${env.GARMIN_PUSH_TOKEN}`, `/garmin/push/${env.GARMIN_
 );
 
 it("rejects an /mcp body over 64 KiB", async () => {
-  vi.stubGlobal(
-    "fetch",
+  stubFetch(
     vi.fn(() =>
       Promise.resolve(Response.json({ keys: [{ ...jwk, kid: "fixture", alg: "RS256" }] })),
     ),
   );
 
-  const config = bindings({
+  link({
     accessToken: "private-garmin-token",
     expiresAt: Date.now() + 3600000,
     garminUserId: "garmin-alice",
   });
 
-  const response = await send(
-    "/mcp",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${await jwt()}`,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/list",
-        params: { padding: "x".repeat(100 * 1024) },
-      }),
+  const response = await send("/mcp", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${await jwt()}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
     },
-    config,
-  );
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: { padding: "x".repeat(100 * 1024) },
+    }),
+  });
 
   expect(response.status).toBe(413);
 });
@@ -623,7 +605,7 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
   const delivered: object[] = [];
   let verifications = 0;
 
-  const config = bindings({
+  link({
     accessToken: "private-http-token",
     expiresAt: Date.now() + 60000,
     garminUserId: accountId,
@@ -631,8 +613,7 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
 
   onTestFinished(() => store.clear());
 
-  vi.stubGlobal(
-    "fetch",
+  stubFetch(
     vi.fn<typeof fetch>().mockImplementation((input, init) => {
       const url = requestUrl(input);
 
@@ -693,7 +674,7 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
       headers.set("Mcp-Name", invalidName);
     }
 
-    const response = await dispatch(request, config);
+    const response = await dispatch(request);
     statuses.push(response.status);
 
     return response;

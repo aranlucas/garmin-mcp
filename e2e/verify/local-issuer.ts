@@ -1,9 +1,11 @@
-// The loopback side of a verify run. It signs one token and serves its JWKS, stands in for an
+// The loopback side of a verify run. It signs one token, serves its JWKS and Auth's Garmin token
+// endpoint (/garmin-link?state=unavailable changes its answer), stands in for an
 // event receiver and Garmin's file download, and lists what it was sent at /requests. The token is
 // at /token. Portless sets PORT, HOST and PORTLESS_URL.
 // Usage: portless run node local-issuer.ts <issuer-path> <audience> <scope>
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { text } from "node:stream/consumers";
+import { encodeBasicCredentials } from "better-auth/oauth2";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { z } from "zod";
 import { recordedFitFixture } from "../../test/support.ts";
@@ -34,6 +36,31 @@ type Received = { path: string; signed: boolean; body: z.infer<typeof callback> 
 
 const requests: Received[] = [];
 
+const linkState = z.enum(["linked", "not_connected", "reauth_required", "unavailable"]);
+
+let link: z.infer<typeof linkState> = "linked";
+
+const tokenRequest = z.strictObject({ userId: z.string().min(1) });
+
+async function garminToken(request: IncomingMessage) {
+  if (
+    request.headers.authorization !==
+    encodeBasicCredentials("garmin-gateway", "verify-only+client/secret=")
+  ) {
+    return new Response(null, { status: 401 });
+  }
+
+  const { userId } = tokenRequest.parse(JSON.parse(await text(request)));
+
+  return link === "linked"
+    ? Response.json({
+        accessToken: "fixture",
+        expiresAt: Date.now() + 3_600_000,
+        garminUserId: userId,
+      })
+    : Response.json({ error: link }, { status: link === "unavailable" ? 503 : 409 });
+}
+
 async function answer(request: IncomingMessage): Promise<Response> {
   const url = new URL(request.url ?? "/", env.PORTLESS_URL);
 
@@ -43,6 +70,16 @@ async function answer(request: IncomingMessage): Promise<Response> {
 
   if (url.pathname === "/token") {
     return new Response(token);
+  }
+
+  if (url.pathname === `${path}/garmin/gateway/token`) {
+    return garminToken(request);
+  }
+
+  if (url.pathname === "/garmin-link") {
+    link = linkState.parse(url.searchParams.get("state"));
+
+    return new Response(link);
   }
 
   if (url.pathname === "/requests") {

@@ -25,7 +25,9 @@ export default defineConfig(({ mode }) => ({
           : "https://garmin-mcp.aranlucas.workers.dev",
       ),
       AUTH_ISSUER: bindings.text("https://auth.aranlucas.workers.dev/api/auth"),
-      AUTH: bindings.worker({ worker: "auth", exportName: "GarminTokens" }),
+      // This Worker's machine client in Auth; the secret is separate from GARMIN_PUSH_TOKEN.
+      GARMIN_GATEWAY_CLIENT_ID: bindings.text("garmin-gateway"),
+      GARMIN_GATEWAY_CLIENT_SECRET: bindings.secret(),
       GARMIN_PUSH_TOKEN: bindings.secret(),
       USER_DATA: bindings.durableObject({ worker: "garmin-mcp", exportName: "GarminUserData" }),
     },

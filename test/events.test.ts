@@ -1,4 +1,5 @@
 /* oxlint-disable no-await-in-loop -- Each lifecycle step depends on the preceding durable state. */
+import { authReply, replies, stubFetch } from "./auth-gateway";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
@@ -141,7 +142,7 @@ async function fixture() {
     return new Response(null, { status: state.callbackStatus });
   });
 
-  vi.stubGlobal("fetch", fetcher);
+  stubFetch(fetcher);
   const server = createServer("private-test-access", store, fetcher, owner);
   const client = new Client({ name: "events-test", version: "1.0.0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -848,14 +849,30 @@ it("purges only withdrawn event categories and rejects account mismatches", asyn
   );
 
   expect(wrongAccount).toMatchObject({ ok: false, code: -32012 });
+});
 
-  const unlinked = await f.store.subscribeEvent(
-    { subject: "unlinked-account", garminUserId: f.id },
-    { ...f.params(), name: "garmin.sleep.available" },
-  );
+it.each([
+  {
+    name: "not linked",
+    reply: replies.notConnected,
+    code: -32012,
+    message: "Garmin is not linked",
+  },
+  {
+    name: "reconnect needed",
+    reply: replies.reauthRequired,
+    code: -32012,
+    message: "Garmin needs to be reconnected",
+  },
+  { name: "Auth outage", reply: replies.outage, code: -32603, message: "temporarily unavailable" },
+])("tells a subscriber why access failed: $name", async ({ reply, code, message }) => {
+  const f = await fixture();
+  authReply.mockImplementation(reply);
 
-  // The broker's null also represents refresh outages, so it cannot establish withdrawal.
-  expect(unlinked).toMatchObject({ ok: false, code: -32603 });
+  const refused = await f.store.subscribeEvent(f.owner, f.params());
+  expect(refused).toMatchObject({ ok: false, code });
+  expect(refused).toHaveProperty("message", expect.stringContaining(message));
+  expect(await f.count("event_subscriptions")).toBe(0);
 });
 
 it("cannot resurrect a subscription cancelled or deleted during callback verification", async () => {

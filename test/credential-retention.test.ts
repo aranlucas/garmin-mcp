@@ -7,21 +7,15 @@ import {
 } from "cloudflare:test";
 import { afterEach, expect, it, vi, type Mock } from "vitest";
 import { z } from "zod";
-import type { AuthBroker } from "../src/auth";
 import { userStore } from "../src/push/store";
 import { purgeUser } from "../src/push/handler";
 import { decodeActivityFile } from "../src/activity/fit";
+import { credential, replies, replyInOrder, resetAuth, stubFetch } from "./auth-gateway";
 import { recordedFitFixture, requestUrl, required } from "./support";
-
-interface BrokerFixture extends AuthBroker {
-  setReplies(subject: string, values: unknown[]): Promise<void>;
-}
 
 type Store = ReturnType<typeof userStore>;
 
 type FetchMock = Mock<typeof fetch>;
-
-type Unavailable = "null" | "expired" | "malformed";
 
 type Counts = { summaries: number; subscriptions: number; deliveries: number; occurrences: number };
 
@@ -33,22 +27,16 @@ type EventScheduleRow = { next_at: number };
 
 type SettingsValueRow = { value: number };
 
-// SAFETY: vitest.config.ts installs this private test entrypoint with setReplies.
-const broker = env.AUTH as BrokerFixture;
-
-const credential = (id: string) => ({
-  accessToken: `fixture-${id}`,
-  expiresAt: Date.now() + 60_000,
-  garminUserId: id,
-});
-
-function unavailable(kind: Unavailable, id: string) {
-  return {
-    null: null,
-    expired: { ...credential(id), expiresAt: Date.now() - 1 },
-    malformed: { ...credential(id), accessToken: "" },
-  }[kind];
-}
+/** Every answer that is not a usable token. None of them may cost the user stored data. */
+const unusable = [
+  { name: "not linked", reply: replies.notConnected },
+  { name: "reconnect needed", reply: replies.reauthRequired },
+  { name: "Auth outage", reply: replies.outage },
+  { name: "refused machine client", reply: replies.status(403) },
+  { name: "network failure", reply: replies.networkError },
+  { name: "expired token", reply: () => Response.json({ ...credential("any"), expiresAt: 1 }) },
+  { name: "malformed token", reply: replies.linked({ accessToken: "" }) },
+];
 
 const notification = (id: string, activityId: string) => ({
   userId: id,
@@ -101,7 +89,7 @@ async function fixture() {
     return Promise.resolve(Response.json({ challenge: body.challenge }));
   });
 
-  vi.stubGlobal("fetch", fetcher);
+  stubFetch(fetcher);
 
   const subscribed = await store.subscribeEvent(
     { subject: id, garminUserId: id },
@@ -219,9 +207,9 @@ function duringReply(
   });
 }
 
-it.each<Unavailable>(["null", "expired", "malformed"])(
-  "preserves all retained state and retries an unclaimed file after a %s broker reply",
-  async (kind) => {
+it.each(unusable)(
+  "preserves all retained state and retries an unclaimed file after: $name",
+  async ({ reply }) => {
     const f = await fixture();
     const before = await retained(f.store);
     expect(before.counts).toEqual({
@@ -230,7 +218,7 @@ it.each<Unavailable>(["null", "expired", "malformed"])(
       deliveries: 1,
       occurrences: 1,
     });
-    await broker.setReplies(f.id, [unavailable(kind, f.id)]);
+    replyInOrder(reply);
     const started = Date.now();
     expect(await runDurableObjectAlarm(f.store)).toBe(true);
     expect(await f.store.isRevoked()).toBe(false);
@@ -241,7 +229,7 @@ it.each<Unavailable>(["null", "expired", "malformed"])(
     expect(alarm).toBeGreaterThanOrEqual(started + 60_000);
     expect(alarm).toBeLessThanOrEqual(Date.now() + 60_000);
 
-    await broker.setReplies(f.id, []);
+    resetAuth();
     await makeFileDue(f.store);
     // Simulate an abrupt restart; recovery must depend on durable state, not the old instance.
     await abortAllDurableObjects();
@@ -255,14 +243,14 @@ it.each<Unavailable>(["null", "expired", "malformed"])(
 it("preserves unrelated state after a post-download broker outage and never retries the consumed URL", async () => {
   const f = await fixture();
   const before = await retained(f.store);
-  await broker.setReplies(f.id, [credential(f.id), null]);
+  replyInOrder(replies.linked(credential(f.id)), replies.outage);
   await runDurableObjectAlarm(f.store);
   expect(await f.store.isRevoked()).toBe(false);
   expect(await retained(f.store)).toEqual(before);
   expect(await fileState(f.store)).toEqual({ state: "download_failed", has_callback: 0 });
   expect(fileDownloads(f.fetcher)).toHaveLength(1);
 
-  await broker.setReplies(f.id, []);
+  resetAuth();
   await makeFileDue(f.store);
   await f.store.ingestActivityFiles([notification(f.id, "123")]);
   await abortAllDurableObjects();
@@ -272,39 +260,42 @@ it("preserves unrelated state after a post-download broker outage and never retr
   expect(fileDownloads(f.fetcher)).toHaveLength(1);
 });
 
-it("retries an event authorization null without deleting the subscription or sending data", async () => {
-  const f = await fixture();
-  await runInDurableObject(f.store, (_instance, state) => {
-    state.storage.sql.exec(
-      "INSERT OR REPLACE INTO settings VALUES ('fileNextAttempt',?)",
-      Date.now() + 600_000,
-    );
-    state.storage.sql.exec("UPDATE event_deliveries SET next_at=0");
-  });
-  await broker.setReplies(f.id, [null]);
-  await runDurableObjectAlarm(f.store);
-  expect((await retained(f.store)).counts).toEqual({
-    summaries: 2,
-    subscriptions: 1,
-    deliveries: 1,
-    occurrences: 1,
-  });
-  expect(f.fetcher).not.toHaveBeenCalled();
-  await broker.setReplies(f.id, []);
-  await runInDurableObject(f.store, (_instance, state) => {
-    state.storage.sql.exec("UPDATE event_deliveries SET next_at=0");
-  });
-  await runDurableObjectAlarm(f.store);
-  expect((await retained(f.store)).counts).toEqual({
-    summaries: 2,
-    subscriptions: 1,
-    deliveries: 0,
-    occurrences: 0,
-  });
-  expect(
-    f.fetcher.mock.calls.some(([input]) => requestUrl(input).includes("callback.example.com")),
-  ).toBe(true);
-});
+it.each(unusable)(
+  "retries an event without deleting the subscription or sending data after: $name",
+  async ({ reply }) => {
+    const f = await fixture();
+    await runInDurableObject(f.store, (_instance, state) => {
+      state.storage.sql.exec(
+        "INSERT OR REPLACE INTO settings VALUES ('fileNextAttempt',?)",
+        Date.now() + 600_000,
+      );
+      state.storage.sql.exec("UPDATE event_deliveries SET next_at=0");
+    });
+    replyInOrder(reply);
+    await runDurableObjectAlarm(f.store);
+    expect((await retained(f.store)).counts).toEqual({
+      summaries: 2,
+      subscriptions: 1,
+      deliveries: 1,
+      occurrences: 1,
+    });
+    expect(f.fetcher).not.toHaveBeenCalled();
+    resetAuth();
+    await runInDurableObject(f.store, (_instance, state) => {
+      state.storage.sql.exec("UPDATE event_deliveries SET next_at=0");
+    });
+    await runDurableObjectAlarm(f.store);
+    expect((await retained(f.store)).counts).toEqual({
+      summaries: 2,
+      subscriptions: 1,
+      deliveries: 0,
+      occurrences: 0,
+    });
+    expect(
+      f.fetcher.mock.calls.some(([input]) => requestUrl(input).includes("callback.example.com")),
+    ).toBe(true);
+  },
+);
 
 it.each([401, 403])(
   "retains event subscriptions when permission lookup returns HTTP %s",
@@ -339,7 +330,10 @@ it.each(["before", "after"])(
   async (stage) => {
     const f = await fixture();
     const mismatch = credential("different-account");
-    await broker.setReplies(f.id, stage === "before" ? [mismatch] : [credential(f.id), mismatch]);
+    replyInOrder(
+      replies.linked(stage === "before" ? mismatch : credential(f.id)),
+      replies.linked(mismatch),
+    );
     await runDurableObjectAlarm(f.store);
     expect(await f.store.isRevoked()).toBe(true);
     expect((await retained(f.store)).counts).toEqual({
@@ -509,26 +503,29 @@ it("an intervening foreground claim prevents the alarm from consuming the URL", 
   expect(fileDownloads(f.fetcher)).toHaveLength(0);
 });
 
-it("repeated null authorization exhausts only the event job and preserves the subscription", async () => {
-  const f = await fixture();
-  await broker.setReplies(f.id, [null]);
+it.each(unusable)(
+  "exhausts only the event job and preserves the subscription after repeated: $name",
+  async ({ reply }) => {
+    const f = await fixture();
+    replyInOrder(reply);
 
-  /* oxlint-disable no-await-in-loop -- Each retry advances the durable attempt count before the next alarm. */
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await makeEventDue(f.store);
-    await runDurableObjectAlarm(f.store);
-  }
-  /* oxlint-enable no-await-in-loop */
+    /* oxlint-disable no-await-in-loop -- Each retry advances the durable attempt count before the next alarm. */
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await makeEventDue(f.store);
+      await runDurableObjectAlarm(f.store);
+    }
+    /* oxlint-enable no-await-in-loop */
 
-  expect((await retained(f.store)).counts).toEqual({
-    summaries: 2,
-    subscriptions: 1,
-    deliveries: 0,
-    occurrences: 0,
-  });
-  expect(f.fetcher).not.toHaveBeenCalled();
-  expect(await f.store.isRevoked()).toBe(false);
-});
+    expect((await retained(f.store)).counts).toEqual({
+      summaries: 2,
+      subscriptions: 1,
+      deliveries: 0,
+      occurrences: 0,
+    });
+    expect(f.fetcher).not.toHaveBeenCalled();
+    expect(await f.store.isRevoked()).toBe(false);
+  },
+);
 
 it("the shared alarm schedules event backoff before the pending file retry and both recover", async () => {
   const f = await fixture();
@@ -536,7 +533,7 @@ it("the shared alarm schedules event backoff before the pending file retry and b
     state.storage.sql.exec("UPDATE event_deliveries SET next_at=0");
     state.storage.sql.exec("DELETE FROM settings WHERE key='fileNextAttempt'");
   });
-  await broker.setReplies(f.id, [null]);
+  replyInOrder(replies.outage);
   await runDurableObjectAlarm(f.store);
 
   const timing = await runInDurableObject(f.store, async (_instance, state) => ({
@@ -552,7 +549,7 @@ it("the shared alarm schedules event backoff before the pending file retry and b
   expect(timing.alarm).toBe(timing.event);
   expect(f.fetcher).not.toHaveBeenCalled();
   expect(await fileState(f.store)).toEqual({ state: "pending", has_callback: 1 });
-  await broker.setReplies(f.id, []);
+  resetAuth();
   await runInDurableObject(f.store, (_instance, state) => {
     state.storage.sql.exec("UPDATE event_deliveries SET next_at=0");
   });

@@ -11,11 +11,9 @@ export default defineConfig({
             miniflare: {
               bindings: {
                 GARMIN_PUSH_TOKEN: "test-only-delivery-credential-with-at-least-32-characters",
+                GARMIN_GATEWAY_CLIENT_SECRET: "test-only+machine/client-secret=",
               },
               durableObjects: { USER_DATA: { className: "GarminUserData", useSQLite: true } },
-              serviceBindings: {
-                AUTH: { name: "auth-events-fixture", entrypoint: "GarminTokens" },
-              },
               // Unstubbed requests from the Worker reach this fixture, never the Internet.
               outboundService: { name: "outbound-fixture" },
               workers: [
@@ -46,36 +44,13 @@ export default defineConfig({
                   };
                 `,
                 },
-                {
-                  name: "auth-events-fixture",
-                  modules: true,
-                  compatibilityDate: "2026-10-21",
-                  script: `
-                  import { WorkerEntrypoint } from "cloudflare:workers";
-                  const replies = new Map();
-                  export class GarminTokens extends WorkerEntrypoint {
-                    setReplies(subject, values) {
-                      replies.set(subject, values);
-                    }
-                    accessToken(subject) {
-                      const values = replies.get(subject);
-                      if (values?.length) return values.length > 1 ? values.shift() : values[0];
-                      return subject.startsWith("unlinked-") ? null : {
-                        accessToken: "fixture-" + subject,
-                        expiresAt: Date.now() + 60000,
-                        garminUserId: subject,
-                      };
-                    }
-                  }
-                  export default { fetch() { return new Response(null, { status: 404 }); } };
-                `,
-                },
               ],
             },
           }),
         ],
         test: {
           name: "worker",
+          setupFiles: ["test/setup.ts"],
           include: ["test/**/*.test.ts"],
           exclude: [
             "test/mcp-apps.browser.test.ts",

@@ -5,7 +5,7 @@ import { logEvent, type IngestDiagnostic } from "../events/diagnostics";
 import { ActivityFiles } from "../activity/store";
 import type { ActivityFileNotification, FitDetails } from "../activity/files";
 import { decodeClaimedActivityFile } from "../activity/files";
-import { classifyGarminCredential, type AuthBroker, type GarminCredential } from "../auth";
+import { garminAccess, type GarminCredential } from "../auth";
 import { TrainingClient } from "../training/client";
 import {
   eventPermission,
@@ -304,14 +304,7 @@ export class GarminUserData extends DurableObject<Env> {
   }
 
   private async activityCredential(owner: ActivityOwner): Promise<GarminCredential | null> {
-    // SAFETY: AUTH is the existing private GarminTokens RPC contract, validated below.
-    const broker = this.env.AUTH as AuthBroker;
-
-    const access = classifyGarminCredential(
-      await broker.accessToken(owner.subject),
-      owner.garmin_id,
-      Date.now(),
-    );
+    const access = await garminAccess(this.env, owner.subject, owner.garmin_id);
 
     if (access.status === "mismatch") {
       await this.revoke();
@@ -319,7 +312,7 @@ export class GarminUserData extends DurableObject<Env> {
       return null;
     }
 
-    return access.status === "allowed" ? access.credential : null;
+    return access.status === "linked" ? access.credential : null;
   }
 
   private async activityPermission(client: TrainingClient) {

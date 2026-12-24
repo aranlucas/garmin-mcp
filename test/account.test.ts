@@ -1,3 +1,4 @@
+import { stubFetch } from "./auth-gateway";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { env } from "cloudflare:workers";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
@@ -12,7 +13,7 @@ async function connect(eventOwner?: EventOwner) {
     .fn<typeof fetch>()
     .mockRejectedValue(new Error("Account resources must not make upstream requests"));
 
-  vi.stubGlobal("fetch", fetcher);
+  stubFetch(fetcher);
 
   const server = createServer(
     "fixture-access",
