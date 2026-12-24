@@ -3,11 +3,12 @@ import { z } from "zod";
 import type { GarminUserData } from "../push/store";
 import { decodeClaimedActivityFile, garminActivityId } from "./files";
 import { GarminError } from "../garmin-error";
-import { readFailure, storedJson, toolError, toolResult } from "../tool-result";
+import { readFailure, storedJson, toolError, toolResult, type StoredRecord } from "../tool-result";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
+import { overview, SAMPLES_ELSEWHERE } from "../samples";
 import { appMeta } from "../mcp-apps/resources";
 
-type ActivityAccess = {
+export type ActivityAccess = {
   store: DurableObjectStub<GarminUserData>;
   accessToken: string;
   fetcher: typeof fetch;
@@ -41,14 +42,42 @@ export async function activityFit(access: ActivityAccess, activityId: string, si
   return saved ? storedJson(saved) : { availability: "unavailable", sets: [] };
 }
 
+/** One activity with every stored sample, or null when nothing was received for it. */
+export async function readActivity(
+  access: ActivityAccess,
+  activityId: string,
+  signal: AbortSignal,
+) {
+  await access.permitted(signal);
+
+  if (!(await access.store.hasActivity(activityId))) {
+    return null;
+  }
+
+  const fit: StoredRecord = await activityFit(access, activityId, signal);
+  // Read after the download: deletion or withdrawal during I/O must not return old summaries.
+  const current = await access.store.getActivity(activityId);
+
+  return current
+    ? {
+        activityId,
+        summary: current.summary ? storedJson(current.summary) : null,
+        details: current.details ? storedJson(current.details) : null,
+        fit,
+      }
+    : null;
+}
+
 export function registerActivityTools(server: McpServer, access: ActivityAccess) {
   registerAppTool(
     server,
     "get_garmin_activity",
     {
       _meta: appMeta("activity"),
+      title: "Get Garmin activity",
       description:
-        "Get a stored Garmin activity by activityId from list_garmin_summaries, including its summary, JSON details, and all SDK-decoded FIT message types and fields. Includes samples, GPS, sessions, laps, events, device metadata, developer fields, and strength sets when recorded. Uses cached FIT data or downloads a pending received file. Garmin file links expire after 24 hours. Missing data means unavailable, not no activity. Does not fetch historical activities. Source: Garmin Connect.",
+        "Get a stored Garmin activity by activityId from list_garmin_summaries, including its summary, JSON details, and the SDK-decoded FIT messages other than sample series. Includes sessions, laps, events, device metadata, developer fields, and strength sets when recorded. Uses cached FIT data or downloads a pending received file. Garmin file links expire after 24 hours. Missing data means unavailable, not no activity. Does not fetch historical activities. Source: Garmin Connect." +
+        SAMPLES_ELSEWHERE,
       inputSchema: z.strictObject({ activityId: garminActivityId }),
       annotations: {
         readOnlyHint: true,
@@ -59,26 +88,9 @@ export function registerActivityTools(server: McpServer, access: ActivityAccess)
     },
     async ({ activityId }, ctx) => {
       try {
-        const signal = ctx.mcpReq.signal;
-        await access.permitted(signal);
-        const activity = await access.store.getActivity(activityId);
-        const fit = activity ? await activityFit(access, activityId, signal) : null;
-        // Re-read after download: deletion or withdrawal during I/O must not return old summaries.
-        const current = activity ? await access.store.getActivity(activityId) : null;
+        const data = await readActivity(access, activityId, ctx.mcpReq.signal);
 
-        const output = {
-          source: "Garmin Connect",
-          data: current
-            ? {
-                activityId,
-                summary: current.summary ? storedJson(current.summary) : null,
-                details: current.details ? storedJson(current.details) : null,
-                fit,
-              }
-            : null,
-        };
-
-        return toolResult(output);
+        return toolResult({ source: "Garmin Connect", data: data && overview(data) });
       } catch (error) {
         return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
       }

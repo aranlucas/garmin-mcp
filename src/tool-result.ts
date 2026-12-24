@@ -1,9 +1,15 @@
 import { z } from "zod";
 
-const jsonRecord = z.record(z.string(), z.json());
+// Shallow on purpose: JSON.parse output is already JSON, and walking large sample arrays is slow.
+const storedRecord = z.record(z.string(), z.unknown());
+
+export type StoredRecord = z.infer<typeof storedRecord>;
+
+/** Any JSON value inside a stored record; narrow it before use. */
+export type StoredValue = StoredRecord[string];
 
 export function storedJson(text: string) {
-  return jsonRecord.parse(JSON.parse(text));
+  return storedRecord.parse(JSON.parse(text));
 }
 
 export function toolResult<Output extends Record<string, unknown>>(output: Output) {

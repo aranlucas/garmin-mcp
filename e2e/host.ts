@@ -56,6 +56,10 @@ const reply = z.union([
 
 // tools/call request IDs the view sent and the host has not yet answered.
 const unanswered = new Set<string | number>();
+
+// The view loads its opening day's samples by itself; answer that at once, outside the journeys.
+let opening: string | number | undefined;
+let opened = false;
 let processed = 0;
 
 window.addEventListener("message", (event: MessageEvent<unknown>) => {
@@ -67,7 +71,11 @@ window.addEventListener("message", (event: MessageEvent<unknown>) => {
   const rendered = z.object({ auditRendered: z.number() }).safeParse(event.data);
 
   if (call.success) {
-    unanswered.add(call.data.id);
+    if (opening === undefined) {
+      opening = call.data.id;
+    } else {
+      unanswered.add(call.data.id);
+    }
   }
 
   if (rendered.success) {
@@ -106,15 +114,22 @@ bridge.onupdatemodelcontext = ({ content }) => {
 const pending: (() => void)[] = [];
 
 bridge.oncalltool = (params) => {
-  const date = String(params.arguments?.date);
-  const activityId = String(params.arguments?.activityId);
+  const { date, activityId } = z
+    .object({ date: z.string().optional(), activityId: z.string().default("") })
+    .parse(params.arguments);
 
-  log(calls, `${params.name} ${params.name === "get_garmin_day" ? date : activityId}`);
+  if (!opened && date !== undefined) {
+    opened = true;
+
+    return Promise.resolve(day(date));
+  }
+
+  log(calls, `${params.name} ${date ?? activityId}`);
 
   return new Promise((resolve) => {
     pending.push(() =>
       resolve(
-        params.name === "get_garmin_day"
+        date !== undefined
           ? day(date)
           : envelope({
               activityId,

@@ -35,6 +35,7 @@ export function registerTrainingTools(
 
   function register<Input extends object>(
     name: string,
+    title: string,
     description: string,
     inputSchema: ZodType<Input>,
     write: boolean,
@@ -42,6 +43,7 @@ export function registerTrainingTools(
     view?: "workout",
   ): void {
     const config = {
+      title,
       description,
       inputSchema,
       annotations: {
@@ -87,6 +89,7 @@ export function registerTrainingTools(
 
   register(
     "create_workout",
+    "Create workout",
     "Publish a structured workout to the user's Garmin Connect account. Confirm the details first. Use schedule_workout with the returned workoutId to add it to the calendar for device sync. Do not blindly retry.",
     createWorkoutInput,
     true,
@@ -95,6 +98,7 @@ export function registerTrainingTools(
   );
   register(
     "get_workout",
+    "Get workout",
     "Retrieve a previously published Training API workout by ID. Source: Garmin Connect.",
     getWorkoutInput,
     false,
@@ -103,6 +107,7 @@ export function registerTrainingTools(
   );
   register(
     "schedule_workout",
+    "Schedule workout",
     "Add an existing workout to the Garmin Connect calendar on YYYY-MM-DD for sync to compatible devices. Confirm the date first. Do not blindly retry.",
     scheduleWorkoutInput,
     true,
@@ -110,6 +115,7 @@ export function registerTrainingTools(
   );
   register(
     "get_workout_schedule",
+    "Get scheduled workout",
     "Read a workout calendar entry by schedule ID. This does not confirm watch delivery. Source: Garmin Connect.",
     getScheduleInput,
     false,
@@ -117,6 +123,7 @@ export function registerTrainingTools(
   );
   register(
     "list_workout_schedules",
+    "List scheduled workouts",
     "Read scheduled workouts for an inclusive date range of at most 31 calendar days. Source: Garmin Connect.",
     listSchedulesInput,
     false,
@@ -126,6 +133,7 @@ export function registerTrainingTools(
 
   register(
     "update_workout",
+    "Update workout",
     "Replace a published workout with its full details. Confirm the changes first. Supply ownerId from get_workout. Do not blindly retry.",
     updateWorkoutInput,
     true,
@@ -135,6 +143,7 @@ export function registerTrainingTools(
   );
   register(
     "delete_workout",
+    "Delete workout",
     "Delete a published workout. Confirm deletion first. This changes the user's Garmin Connect account.",
     getWorkoutInput,
     true,
@@ -142,6 +151,7 @@ export function registerTrainingTools(
   );
   register(
     "update_workout_schedule",
+    "Update scheduled workout",
     "Replace a workout calendar entry with a workout ID and date. Confirm the new workout and date first.",
     updateScheduleInput,
     true,
@@ -150,6 +160,7 @@ export function registerTrainingTools(
   );
   register(
     "delete_workout_schedule",
+    "Delete scheduled workout",
     "Remove a workout from the Garmin Connect calendar by schedule ID. Confirm removal first.",
     getScheduleInput,
     true,
