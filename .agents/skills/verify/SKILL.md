@@ -11,21 +11,27 @@ Create nothing in a real Garmin account: deleted workouts leave broken cards in 
 
 ## Launch
 
-Each run has its own empty state folder. Two runs can share a machine if each sets its own `WEB` and `LOOPBACK` ports first. In one checkout, launch them one after the other: the view build allows one at a time.
+Each run has its own state folder, portless proxy and names, so two runs can share a machine. Give each its own checkout: they would share `build/`. Set all four `PORTLESS_*` variables, or this uses the proxy of the person whose machine it is.
 
 ```sh
-export WEB=${WEB:-http://127.0.0.1:5173} LOOPBACK=${LOOPBACK:-http://127.0.0.1:8790} VERIFY_STATE=$(mktemp -d)
-EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; mkdir -p $EVIDENCE; echo "evidence: $EVIDENCE"
+RUN=$(mktemp -d); EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; mkdir -p $EVIDENCE; echo "evidence: $EVIDENCE"
+export PORTLESS_STATE_DIR=$RUN/portless PORTLESS_HTTPS=0 PORTLESS_SYNC_HOSTS=0 VERIFY_STATE=$RUN/state
+export PORTLESS_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
 pnpm install --frozen-lockfile
 pnpm run build:apps
-loopback() { exec node e2e/verify/local-issuer.ts ${LOOPBACK##*:} /api/auth $WEB/mcp garmin:access; }
-web() { exec node_modules/.bin/vite -c e2e/verify/vite.config.ts; }
-loopback > $VERIFY_STATE/token 2> $EVIDENCE/loopback.log & LOOPBACK_PID=$!
-web > $EVIDENCE/vite.log 2>&1 & WEB_PID=$!
-curl -s --retry 40 --retry-delay 1 --retry-connrefused $WEB/health; echo
-AUTH="Authorization: Bearer $(cat $VERIFY_STATE/token)"
+portless() { node_modules/.bin/portless "$@"; }
+export WEB=$(portless get verify.garmin-mcp --no-worktree) LOOPBACK=$(portless get loopback.verify.garmin-mcp --no-worktree)
+loopback() { exec node_modules/.bin/portless run --no-worktree --name loopback.verify.garmin-mcp node e2e/verify/local-issuer.ts /api/auth $WEB/mcp garmin:access; }
+web() { exec node_modules/.bin/portless run --no-worktree --name verify.garmin-mcp vite -c e2e/verify/vite.config.ts; }
+ready() { curl -sf -m 5 --retry 60 --retry-delay 1 --retry-all-errors "$1"; }
+loopback > $EVIDENCE/loopback.log 2>&1 < /dev/null & LOOPBACK_PID=$!
+AUTH="Authorization: Bearer $(ready $LOOPBACK/token)"
+web > $EVIDENCE/vite.log 2>&1 < /dev/null & WEB_PID=$!
+ready $WEB/health; echo
 inspect() { npx -y @modelcontextprotocol/inspector@2.20.0 --cli --server-url $WEB/mcp --stored-auth-only --format json "$@"; }
 ```
+
+The first server starts the proxy, so wait for it before you start the second. `pnpm dev` also runs Vite through portless, but with the real issuer.
 
 Ready when `doctor` passes. The token lasts an hour.
 
@@ -34,17 +40,21 @@ Ready when `doctor` passes. The token lasts an hour.
 Read-only. Run it after launch, and again when a result looks odd.
 
 ```sh
+VIEW=build/mcp-apps/garmin-app.html
+route() { portless list --json | jq -e --arg h $1.localhost --argjson p $2 'any(.routes[]; .hostname == $h and .pid == $p)' > /dev/null && echo "ok: $1 is ours" || echo "FAIL: $1, read $3"; }
 doctor() {
-  [ "$(lsof -nP -t -iTCP:${WEB##*:} -sTCP:LISTEN)" = "$WEB_PID" ] && echo "ok: Worker port is ours" || echo "FAIL: Worker port, read $EVIDENCE/vite.log"
-  [ "$(lsof -nP -t -iTCP:${LOOPBACK##*:} -sTCP:LISTEN)" = "$LOOPBACK_PID" ] && echo "ok: loopback port is ours" || echo "FAIL: loopback port, read $EVIDENCE/loopback.log"
-  curl -s $WEB/health | grep -q '"service":"garmin-mcp"' && echo "ok: health" || echo "FAIL: health"
+  portless doctor > $EVIDENCE/portless.txt && echo "ok: proxy is ours" || echo "FAIL: proxy, read $EVIDENCE/portless.txt"
+  route verify.garmin-mcp $WEB_PID $EVIDENCE/vite.log
+  route loopback.verify.garmin-mcp $LOOPBACK_PID $EVIDENCE/loopback.log
+  [ -f $VIEW ] && [ -z "$(find src/mcp-apps vite.apps.config.ts -newer $VIEW)" ] && echo "ok: views are built" || echo "FAIL: views are older than their source, run pnpm run build:apps"
+  curl -s -m 10 $WEB/health | grep -q '"service":"garmin-mcp"' && echo "ok: health" || echo "FAIL: health"
   inspect --header "$AUTH" --method tools/list > /dev/null && echo "ok: token accepted" || echo "FAIL: token"
   echo "source: $(git rev-parse --short HEAD), $(git status --short | wc -l | tr -d ' ') uncommitted files"
 }
 doctor
 ```
 
-Vite serves the working tree, so the source line is the build under test. Stop at the first `FAIL`.
+Vite serves the Worker code from the working tree, so the source line says which Worker is under test. The views are different: the Worker serves the last `build:apps` output. Stop at the first `FAIL`. If the proxy fails, another process has the port: clean up and launch again.
 
 ## Drive
 
@@ -71,8 +81,9 @@ Everything goes to `$EVIDENCE`, outside the repository. Keep each command's outp
 
 ```sh
 kill $WEB_PID $LOOPBACK_PID; wait $WEB_PID $LOOPBACK_PID
-rm -rf "${VERIFY_STATE:?}"
-lsof -nP -iTCP:${WEB##*:} -iTCP:${LOOPBACK##*:} -sTCP:LISTEN || echo "ports free"
+portless list --json   # expect no routes
+portless proxy stop
+rm -rf "${RUN:?}"
 ls $EVIDENCE; echo "evidence kept: $EVIDENCE"
 ```
 

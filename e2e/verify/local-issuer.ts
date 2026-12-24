@@ -1,22 +1,27 @@
 // The loopback side of a verify run. It signs one token and serves its JWKS, stands in for an
-// event receiver and Garmin's file download, and lists what it was sent at /requests.
-// Usage: node local-issuer.ts <port> <issuer-path> <audience> <scope>
+// event receiver and Garmin's file download, and lists what it was sent at /requests. The token is
+// at /token. Portless sets PORT, HOST and PORTLESS_URL.
+// Usage: portless run node local-issuer.ts <issuer-path> <audience> <scope>
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { text } from "node:stream/consumers";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { z } from "zod";
 import { recordedFitFixture } from "../../test/support.ts";
 
-const [port, path, audience, scope] = z
-  .tuple([z.string(), z.string(), z.string(), z.string()])
+const [path, audience, scope] = z
+  .tuple([z.string(), z.string(), z.string()])
   .parse(process.argv.slice(2));
+
+const env = z
+  .object({ PORT: z.coerce.number(), HOST: z.string().min(1), PORTLESS_URL: z.url() })
+  .parse(process.env);
 
 const { publicKey, privateKey } = await generateKeyPair("RS256");
 const jwk = { ...(await exportJWK(publicKey)), kid: "verify", alg: "RS256", use: "sig" };
 
 const token = await new SignJWT({ scope })
   .setProtectedHeader({ alg: "RS256", kid: "verify", typ: "JWT" })
-  .setIssuer(`http://127.0.0.1:${port}${path}`)
+  .setIssuer(`${env.PORTLESS_URL}${path}`)
   .setAudience(audience)
   .setSubject("verify-user")
   .setIssuedAt()
@@ -30,10 +35,14 @@ type Received = { path: string; signed: boolean; body: z.infer<typeof callback> 
 const requests: Received[] = [];
 
 async function answer(request: IncomingMessage): Promise<Response> {
-  const url = new URL(request.url ?? "/", `http://127.0.0.1:${port}`);
+  const url = new URL(request.url ?? "/", env.PORTLESS_URL);
 
   if (url.pathname === `${path}/jwks`) {
     return Response.json({ keys: [jwk] });
+  }
+
+  if (url.pathname === "/token") {
+    return new Response(token);
   }
 
   if (url.pathname === "/requests") {
@@ -85,6 +94,4 @@ const server = createServer((request, response) => {
   respond(request, response).catch(() => response.destroy());
 });
 
-server.listen(Number(port), "127.0.0.1", () => {
-  process.stdout.write(token);
-});
+server.listen(env.PORT, env.HOST);
