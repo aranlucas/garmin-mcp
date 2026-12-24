@@ -64,7 +64,9 @@ async function fetchActivityFile(
 ) {
   const response = await fetcher(activityFileUrl(url), {
     headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/octet-stream" },
-    redirect: "error",
+    // Never send the Garmin token on to a redirect; the 3xx fails the check below.
+    // Workers rejects redirect: "error".
+    redirect: "manual",
     signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
   });
 
