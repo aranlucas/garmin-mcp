@@ -1,55 +1,81 @@
 ---
 name: verify
-description: Verify garmin-mcp by running the Worker locally and driving its MCP tools with the MCP Inspector CLI. Use before shipping a change to tools, auth, push delivery or MCP Apps views; skip for docs-only or test-only changes.
+description: Verify garmin-mcp by running the Worker locally, driving its MCP tools with the MCP Inspector CLI, and receiving its event webhooks. Use before shipping a change to tools, auth, push delivery, activity files, events or MCP Apps views; skip for docs-only or test-only changes.
 ---
 
 # Verify garmin-mcp
 
-`pnpm check` covers the suites. This drives the running Worker the way an MCP client does, with fake credentials: a loopback issuer signs the token, and `e2e/verify/worker.ts` stubs Garmin's API and Auth's token broker. Run everything from the repository root in one shell.
+`pnpm check` covers the suites. This drives the running Worker the way an MCP client and Garmin do, with fake credentials. `e2e/verify/local-issuer.ts` signs the token, receives webhooks and serves activity files on loopback. `e2e/verify/worker.ts` stubs the rest of Garmin's API and Auth's token broker. Run everything from the repository root, in one shell.
+
+Create nothing in a real Garmin account: deleted workouts leave broken cards in Garmin Connect.
 
 ## Launch
 
-Ports 5173 and 8790 must be free; two runs cannot share them.
+Each run has its own empty state folder. Two runs can share a machine if each sets its own `WEB` and `LOOPBACK` ports first. In one checkout, launch them one after the other: the view build allows one at a time.
 
 ```sh
-OUT=$(mktemp -d)
+export WEB=${WEB:-http://127.0.0.1:5173} LOOPBACK=${LOOPBACK:-http://127.0.0.1:8790} VERIFY_STATE=$(mktemp -d)
+EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; mkdir -p $EVIDENCE; echo "evidence: $EVIDENCE"
+pnpm install --frozen-lockfile
 pnpm run build:apps
-node e2e/verify/local-issuer.ts 8790 /api/auth http://127.0.0.1:5173/mcp garmin:access > $OUT/token & ISSUER=$!
-pnpm exec vite -c e2e/verify/vite.config.ts > $OUT/vite.log 2>&1 & VITE=$!
-curl -s --retry 40 --retry-delay 1 --retry-connrefused http://127.0.0.1:5173/health
-AUTH="Authorization: Bearer $(cat $OUT/token)"
-inspect() { npx -y @modelcontextprotocol/inspector@2.20.0 --cli --server-url http://127.0.0.1:5173/mcp --stored-auth-only --format json "$@"; }
+loopback() { exec node e2e/verify/local-issuer.ts ${LOOPBACK##*:} /api/auth $WEB/mcp garmin:access; }
+web() { exec node_modules/.bin/vite -c e2e/verify/vite.config.ts; }
+loopback > $VERIFY_STATE/token 2> $EVIDENCE/loopback.log & LOOPBACK_PID=$!
+web > $EVIDENCE/vite.log 2>&1 & WEB_PID=$!
+curl -s --retry 40 --retry-delay 1 --retry-connrefused $WEB/health; echo
+AUTH="Authorization: Bearer $(cat $VERIFY_STATE/token)"
+inspect() { npx -y @modelcontextprotocol/inspector@2.20.0 --cli --server-url $WEB/mcp --stored-auth-only --format json "$@"; }
 ```
 
-Ready when `/health` returns `{"status":"ok","service":"garmin-mcp"}`. The token lasts an hour.
+Ready when `doctor` passes. The token lasts an hour.
+
+## Doctor
+
+Read-only. Run it after launch, and again when a result looks odd.
+
+```sh
+doctor() {
+  [ "$(lsof -nP -t -iTCP:${WEB##*:} -sTCP:LISTEN)" = "$WEB_PID" ] && echo "ok: Worker port is ours" || echo "FAIL: Worker port, read $EVIDENCE/vite.log"
+  [ "$(lsof -nP -t -iTCP:${LOOPBACK##*:} -sTCP:LISTEN)" = "$LOOPBACK_PID" ] && echo "ok: loopback port is ours" || echo "FAIL: loopback port, read $EVIDENCE/loopback.log"
+  curl -s $WEB/health | grep -q '"service":"garmin-mcp"' && echo "ok: health" || echo "FAIL: health"
+  inspect --header "$AUTH" --method tools/list > /dev/null && echo "ok: token accepted" || echo "FAIL: token"
+  echo "source: $(git rev-parse --short HEAD), $(git status --short | wc -l | tr -d ' ') uncommitted files"
+}
+doctor
+```
+
+Vite serves the working tree, so the source line is the build under test. Stop at the first `FAIL`.
 
 ## Drive
 
-1. Auth is enforced: `inspect --method tools/list` exits **3**.
-2. Tools are discoverable and portable: `inspect --header "$AUTH" --method tools/list --strict` exits **0**.
-3. Seed a record through the real push route, then read it back. The result must contain `4321`.
+Define these helpers, then follow the [feature files](features/README.md). Run the ones your change touches, or all of them before a release.
 
-   ```sh
-   curl -s -w '%{http_code}\n' -H 'content-type: application/json' \
-     -d '{"dailies":[{"userId":"verify-user","summaryId":"d1","calendarDate":"2026-12-20","steps":4321}]}' \
-     http://127.0.0.1:5173/webhook/garmin/verify-only-push-credential-0123456789
-   inspect --header "$AUTH" --method tools/call --tool-name list_garmin_summaries \
-     --tool-arg type=dailies startDate=2026-12-20 endDate=2026-12-20
-   ```
+```sh
+# tool <name> <json arguments>: one tool call as the signed-in user
+tool() { inspect --header "$AUTH" --method tools/call --tool-name $1 --tool-args-json "$2"; }
+# push <json>: a delivery from Garmin; prints the status
+push() { curl -s -w '%{http_code}\n' -H 'Content-Type: application/json' -d "$1" $WEB/webhook/garmin/verify-only-push-credential-0123456789; }
+# received: every webhook and file request that left the Worker
+received() { curl -s $LOOPBACK/requests | tee $EVIDENCE/requests.json | jq -c '.[] | [.path, .signed, .body.type // .body.name, .body.data.summaryId]'; }
+```
 
-4. Call the tool you changed, with real arguments. Then try to break it: a malformed date (exits **5**), an empty range, the same delivery twice, a `userId` that is not `verify-user` (its records must stay invisible).
-5. For a view change, `inspect --header "$AUTH" --method tools/call --tool-name get_garmin_day --app-info` reports the `ui://` resource without calling the tool. `pnpm test:apps` renders the views in Chromium.
+Inspector exit codes: 0 success, 3 auth, 4 unreachable, 5 the tool returned an error, 6 `--strict` found an unportable schema.
 
-Exit codes: 0 success, 3 auth, 4 unreachable, 5 the tool returned an error, 6 `--strict` found an unportable schema.
+Any other Garmin endpoint answers 502 from the stub. To exercise a workout tool, add its response to `e2e/verify/worker.ts`.
 
-Any Garmin endpoint without a fixture answers 502 from the stub. To exercise a workout tool, add its response to `e2e/verify/worker.ts`. Create nothing in a real Garmin account: deleted workouts leave broken cards in Garmin Connect.
+## Evidence
+
+Everything goes to `$EVIDENCE`, outside the repository. Keep each command's output, `vite.log`, which has the `mcp_event_*` lines, and `requests.json`, which lists what really left the Worker.
 
 ## Clean up
 
 ```sh
-kill $VITE $ISSUER; rm -rf .wrangler/verify
+kill $WEB_PID $LOOPBACK_PID; wait $WEB_PID $LOOPBACK_PID
+rm -rf "${VERIFY_STATE:?}"
+lsof -nP -iTCP:${WEB##*:} -iTCP:${LOOPBACK##*:} -sTCP:LISTEN || echo "ports free"
+ls $EVIDENCE; echo "evidence kept: $EVIDENCE"
 ```
 
 ## Report
 
-Give each command you ran, its exit code and the part of the output that proves the change. If launch failed, quote the error from `$OUT/vite.log`. State that Garmin and Auth were stubbed; `pnpm smoke` and `pnpm inspector` reach the deployed service and need the user's go-ahead.
+Give each command you ran, its exit code and the output that proves the change. If launch failed, quote `vite.log`. Say that Garmin, Auth and the event receiver were stand-ins. `pnpm smoke` and `pnpm inspector` reach the deployed service and need the user's go-ahead.
