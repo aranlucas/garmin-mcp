@@ -17,7 +17,7 @@ Each run has its own state folder, portless proxy and names, so two runs can sha
 RUN=$(mktemp -d); EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; mkdir -p $EVIDENCE; echo "evidence: $EVIDENCE"
 export PORTLESS_STATE_DIR=$RUN/portless PORTLESS_HTTPS=0 PORTLESS_SYNC_HOSTS=0 VERIFY_STATE=$RUN/state
 export PORTLESS_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
-pnpm install --frozen-lockfile
+HUSKY=0 pnpm install --frozen-lockfile
 pnpm run build:apps
 portless() { node_modules/.bin/portless "$@"; }
 export WEB=$(portless get verify.garmin-mcp --no-worktree) LOOPBACK=$(portless get loopback.verify.garmin-mcp --no-worktree)
@@ -85,7 +85,7 @@ Everything goes to `$EVIDENCE`, outside the repository. Keep each command's outp
 kill $WEB_PID; wait $WEB_PID   # one at a time: servers that stop together can leave a route entry behind
 kill $LOOPBACK_PID; wait $LOOPBACK_PID
 portless list --json   # expect no routes
-portless proxy stop
+[ -s "$PORTLESS_STATE_DIR/proxy.pid" ] && portless proxy stop
 rm -rf "${RUN:?}"
 ls $EVIDENCE; echo "evidence kept: $EVIDENCE"
 ```
