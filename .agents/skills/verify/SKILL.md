@@ -14,7 +14,7 @@ Create nothing in a real Garmin account: deleted workouts leave broken cards in 
 Each run has its own state folder, portless proxy and names, so two runs can share a machine. Give each its own checkout: they would share `build/`. Set all four `PORTLESS_*` variables, or this uses the proxy of the person whose machine it is.
 
 ```sh
-RUN=$(mktemp -d); EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; mkdir -p $EVIDENCE; echo "evidence: $EVIDENCE"
+RUN=$(mktemp -d) && : > "$RUN/.verify-run" || RUN=; EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; mkdir -p $EVIDENCE; echo "evidence: $EVIDENCE"
 export PORTLESS_STATE_DIR=$RUN/portless PORTLESS_HTTPS=0 PORTLESS_SYNC_HOSTS=0 VERIFY_STATE=$RUN/state
 export PORTLESS_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
 HUSKY=0 pnpm install --frozen-lockfile
@@ -86,7 +86,7 @@ kill $WEB_PID; wait $WEB_PID   # one at a time: servers that stop together can l
 kill $LOOPBACK_PID; wait $LOOPBACK_PID
 portless list --json   # expect no routes
 [ -s "$PORTLESS_STATE_DIR/proxy.pid" ] && portless proxy stop
-rm -rf "${RUN:?}"
+[ -f "${RUN:?}/.verify-run" ] && rm -rf "$RUN"
 ls $EVIDENCE; echo "evidence kept: $EVIDENCE"
 ```
 
