@@ -17,6 +17,7 @@ Tools read synced Health and Activity data (including decoded FIT files), manage
 
 ```sh
 pnpm install --frozen-lockfile
+pnpm run typegen            # generate Worker types before the first pre-commit lint
 pnpm run install:chromium   # once; may need root on Linux
 pnpm dev
 pnpm check                  # same checks as CI, with fake credentials

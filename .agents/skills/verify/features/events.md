@@ -41,7 +41,7 @@ run 601 RUNNING; run 601 RUNNING; run 602 CYCLING; sleep 4; received | grep rece
 
 Every line must be signed (`true`). After the three checks there is one event for `601` at `/receiver/ok`, one at `/receiver/moves-later`, and none for `602`.
 
-Check the outcomes. `ok` is `delivered`; `moves-later` ended after one attempt with status 307 and is not `delivered`:
+Check the outcomes. `ok` is `delivered`; `moves-later` ended after one attempt with status 307 and outcome `http_3xx`:
 
 ```sh
 grep -o '{"event":"mcp_event_\(webhook\|delivery\).*' $EVIDENCE/vite.log | jq -c '[.event, .attempt, .status, .outcome]'
@@ -58,4 +58,3 @@ events unsubscribe ok; run 603 RUNNING; sleep 4; received | grep '/receiver/ok'
 
 - The callback is checked once per five minutes for the same URL and secret. A new `SECRET` forces a new check.
 - There is a limit of 10 checks per minute for an account.
-- The log names a 3xx outcome `http_4xx`. Read `status` for the real code.
