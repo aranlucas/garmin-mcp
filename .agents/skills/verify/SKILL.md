@@ -41,8 +41,12 @@ snapshot() {
   awk -v p="$$" -v dir="$PWD" -v mark="$RUN/.verify-run" '/^p/{pid=substr($0,2)} /^f/{fd=$0} pid==p && fd=="fcwd" && $0=="n"dir {cwd=1} pid==p && fd=="f9" && $0=="n"mark {ok=1} END{exit !(ok && cwd)}' <<< "$handles"
 }
 owns() {
-  awk -v p="$1" '$1==p && NF>=3 {ok=1} END{exit !ok}' <<< "$procs" &&
-  awk -v p="$1" -v file="$2" '/^p/{pid=substr($0,2)} /^f/{fd=$0} /^a/{mode=$0} pid==p && fd=="f2" && mode=="aw" && $0=="n"file {ok=1} END{exit !ok}' <<< "$handles"
+  awk -v p="$1" '$1==p && $0 ~ /(^|[[:space:]\/])node$/ {ok=1} END{exit !ok}' <<< "$procs" &&
+  awk -v p="$1" -v dir="$PWD" -v file="$2" '
+    /^p/{pid=substr($0,2)} /^f/{fd=$0; mode=""} /^a/{mode=$0}
+    pid==p && fd=="fcwd" && $0=="n"dir {cwd=1}
+    pid==p && fd=="f2" && mode=="aw" && $0=="n"file {logfile=1}
+    END{exit !(cwd && logfile)}' <<< "$handles"
 }
 proxy_ok() { local report; report=$(portless doctor) && grep -q 'PID file points to the responding proxy' <<< "$report"; }
 remember_proxy() { proxy_ok && PROXY=$(cat "$PORTLESS_STATE_DIR/proxy.pid") && [ -n "$PROXY" ] && save_run; }
@@ -118,7 +122,7 @@ Everything goes to `$EVIDENCE`, outside the repository. Keep each command's outp
 
 ## Clean up
 
-Use the same shell even after a failed launch. A stopped server is fine. On any error keep the run and evidence for inspection. Each live PID must still have this session’s log open for writing.
+Use the same shell even after a failed launch. A stopped server is fine. On any error keep the run and evidence for inspection. Each live PID must be running Node in the checkout with this session’s log open for writing.
 
 ```sh
 safe_pid() {
