@@ -20,6 +20,7 @@ export interface IngestDiagnostic {
 
 export type DeliveryOutcome =
   | "delivered"
+  | "http_3xx"
   | "http_4xx"
   | "http_5xx"
   | "transport_error"

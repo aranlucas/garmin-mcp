@@ -574,11 +574,12 @@ it("traces a source through filtering, signed fan-out, retries, and unsubscribe 
 }, 40000);
 
 it.each([
-  { status: 413, attempts: 1, outcome: "http_4xx" },
-  { status: 503, attempts: 5, outcome: "retry_exhausted" },
+  { status: 307, attempts: 1, outcome: "http_3xx", terminal: "http_3xx" },
+  { status: 413, attempts: 1, outcome: "http_4xx", terminal: "http_4xx" },
+  { status: 503, attempts: 5, outcome: "http_5xx", terminal: "retry_exhausted" },
 ])(
   "clears HTTP $status deliveries after $attempts attempt(s) and records the terminal outcome",
-  async ({ status, attempts, outcome }) => {
+  async ({ status, attempts, outcome, terminal }) => {
     const logs = captureDiagnostics();
     const f = await fixture();
     await f.subscribe();
@@ -591,10 +592,13 @@ it.each([
 
     expect(f.deliveries).toHaveLength(attempts);
     expect(logs()).toContainEqual(
+      expect.objectContaining({ event: "mcp_event_webhook", attempt: 1, status, outcome }),
+    );
+    expect(logs()).toContainEqual(
       expect.objectContaining({
         event: "mcp_event_delivery_finished",
         attempt: attempts,
-        outcome,
+        outcome: terminal,
       }),
     );
     expect(await f.count("event_deliveries")).toBe(0);

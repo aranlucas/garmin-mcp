@@ -34,6 +34,18 @@ const DAY = 24 * 60 * MINUTE;
 
 const RETRY_WINDOW = 15 * MINUTE;
 
+function webhookOutcome(response: Response): DeliveryOutcome {
+  if (response.ok) {
+    return "delivered";
+  }
+
+  if (response.status >= 500) {
+    return "http_5xx";
+  }
+
+  return response.status >= 400 ? "http_4xx" : "http_3xx";
+}
+
 type SubscriptionRow = {
   id: string;
   owner: string;
@@ -734,7 +746,7 @@ export class GarminEvents {
 
       await response.body?.cancel();
 
-      const outcome = response.ok ? "delivered" : response.status >= 500 ? "http_5xx" : "http_4xx";
+      const outcome = webhookOutcome(response);
       logEvent({
         event: "mcp_event_webhook",
         event_id: job.event_id,
