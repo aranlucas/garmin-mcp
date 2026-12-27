@@ -17,6 +17,7 @@ import { overview, SAMPLES_ELSEWHERE } from "./samples";
 import { registerSampleTools } from "./sample-tools";
 import { version } from "../package.json";
 import { appMeta, registerApps } from "./mcp-apps/resources";
+import { getGarminRecovery, recoveryInput } from "./recovery";
 
 const result = (data: StoredRecord | null) =>
   toolResult({
@@ -150,6 +151,39 @@ export function createServer(
         return result(await getGarminWeek(store, input, permissions));
       } catch (error) {
         return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_garmin_recovery",
+    {
+      description:
+        "Read received overnight sleep, overnight HRV and resting heart rate for a date range of at most 31 days, one row per calendar date. sleepSeconds is time asleep in the longest sleep episode (naps are not added); hrvMs is Garmin's last-night average in milliseconds; restingHeartRate is beats per minute. Sleep and HRV carry the date the user woke up. null means not received, never zero. availability is available, not_received, or permission_denied. No recovery score, advice, or inferred values. Source: Garmin Connect.",
+      title: "Review Garmin recovery",
+      inputSchema: recoveryInput,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+    },
+    async (input, ctx) => {
+      try {
+        const permissions = await client.getPermissions(ctx.mcpReq.signal);
+
+        return result(await getGarminRecovery(store, input, permissions));
+      } catch {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "Garmin recovery data is unavailable. Check your connection and permissions in Auth and try again.",
+            },
+          ],
+        };
       }
     },
   );

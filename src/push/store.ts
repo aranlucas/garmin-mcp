@@ -46,6 +46,16 @@ type ActivityOwner = { subject: string; garmin_id: string };
 const SAME_SLOT =
   "(type<>'epochs' OR json_extract(data,'$.activityType') IS json_extract(?,'$.activityType'))";
 
+/** Unvalidated provider values: each column is whatever JSON Garmin delivered at that path. */
+export type RecoveryRow = {
+  type: SummaryType;
+  date: string;
+  sleep_period: SqlStorageValue;
+  awake: SqlStorageValue;
+  hrv: SqlStorageValue;
+  resting: SqlStorageValue;
+};
+
 /** One SQLite object per immutable Garmin account ID, never per client-supplied tool input. */
 export class GarminUserData extends DurableObject<Env> {
   private readonly events: GarminEvents;
@@ -214,6 +224,16 @@ export class GarminUserData extends DurableObject<Env> {
     });
 
     return { revoked: false, sections };
+  }
+  /** Only the few recovery numbers: a daily summary also carries thousands of heart rate samples. */
+  recovery(startDate: string, endDate: string) {
+    return this.ctx.storage.sql
+      .exec<RecoveryRow>(
+        "SELECT type,date,json_extract(data,'$.durationInSeconds') AS sleep_period,json_extract(data,'$.awakeDurationInSeconds') AS awake,json_extract(data,'$.lastNightAvg') AS hrv,json_extract(data,'$.restingHeartRateInBeatsPerMinute') AS resting FROM summaries WHERE type IN ('sleeps','hrv','dailies') AND date>=? AND date<=? ORDER BY received_at,id",
+        startDate,
+        endDate,
+      )
+      .toArray();
   }
   get(type: SummaryType, id: string) {
     const row = this.ctx.storage.sql
