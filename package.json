@@ -25,7 +25,7 @@
     "deploy": "pnpm run build && cf deploy --prebuilt",
     "deploy:preview": "pnpm run build:apps && CLOUDFLARE_PREVIEW_BUILD=true vite build && cf previews deploy --prebuilt",
     "smoke": "GARMIN_SMOKE=1 vitest run --project smoke",
-    "inspector": "pnpm dlx @modelcontextprotocol/inspector@2.20.0 --server-url https://garmin-mcp.aranlucas.workers.dev/mcp",
+    "inspector": "pnpm dlx @modelcontextprotocol/inspector@2.20.0 --server-url https://garmin.lucasarango.space/mcp",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format": "oxfmt --write",

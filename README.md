@@ -9,7 +9,7 @@ Ask your assistant about synced activities, sleep and workouts. Add the HTTP con
 Use the endpoint advertised by the connector’s [OAuth metadata](https://garmin.lucasarango.space/.well-known/oauth-protected-resource/mcp).
 
 ```text
-https://garmin-mcp.aranlucas.workers.dev/mcp
+https://garmin.lucasarango.space/mcp
 ```
 
 Tools read synced Health and Activity data (including decoded FIT files), manage Training workouts and calendar entries, and delete stored data. Results leave out sample series but name them in `samplesAvailable`; read those with `get_garmin_samples`. Some hosts also show interactive views, and event-capable clients can subscribe to new activities, sleep, body composition and Health Snapshots.
