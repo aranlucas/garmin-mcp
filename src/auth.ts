@@ -16,8 +16,17 @@ const authClient = createAuthClient({
 
 const claims = z.object({ sub: z.string().min(1).max(255) });
 
-function bearerChallenge(env: Env, invalidToken = false) {
-  const discovery = `Bearer resource_metadata="${env.PUBLIC_URL}/.well-known/oauth-protected-resource/mcp", scope="${GARMIN_SCOPE}"`;
+export const customOrigin = "https://garmin.lucasarango.space";
+export const productionOrigin = "https://garmin-mcp.aranlucas.workers.dev";
+
+export function resourceOrigin(request: Request, env: Env) {
+  return env.PUBLIC_URL === productionOrigin && new URL(request.url).origin === customOrigin
+    ? customOrigin
+    : env.PUBLIC_URL;
+}
+
+function bearerChallenge(origin: string, invalidToken = false) {
+  const discovery = `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="${GARMIN_SCOPE}"`;
 
   const challenge = invalidToken
     ? `${discovery}, error="invalid_token", error_description="The MCP access token is invalid or expired."`
@@ -31,10 +40,11 @@ function bearerChallenge(env: Env, invalidToken = false) {
 
 /** Verify the MCP bearer token and retain the distinction between authentication and scope errors. */
 export async function authenticate(request: Request, env: Env) {
+  const origin = resourceOrigin(request, env);
   const authorization = parseAccessTokenAuthorization(request.headers.get("Authorization"));
 
   if (authorization?.scheme !== "Bearer") {
-    return { response: bearerChallenge(env) };
+    return { response: bearerChallenge(origin) };
   }
 
   try {
@@ -42,7 +52,7 @@ export async function authenticate(request: Request, env: Env) {
       jwksUrl: `${env.AUTH_ISSUER}/jwks`,
       verifyOptions: {
         issuer: env.AUTH_ISSUER,
-        audience: new URL("/mcp", env.PUBLIC_URL).href,
+        audience: new URL("/mcp", origin).href,
         algorithms: ["RS256"],
         requiredClaims: ["sub", "exp", "iat"],
       },
@@ -53,7 +63,7 @@ export async function authenticate(request: Request, env: Env) {
 
     return subject.success
       ? { userId: subject.data.sub }
-      : { response: bearerChallenge(env, true) };
+      : { response: bearerChallenge(origin, true) };
   } catch (error) {
     if (isAPIError(error) && error.status === "FORBIDDEN") {
       const headers = new Headers(error.headers);
@@ -63,7 +73,7 @@ export async function authenticate(request: Request, env: Env) {
     }
 
     if (isAPIError(error) && error.status === "UNAUTHORIZED") {
-      return { response: bearerChallenge(env, true) };
+      return { response: bearerChallenge(origin, true) };
     }
 
     return {

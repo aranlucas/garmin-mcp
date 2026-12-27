@@ -777,3 +777,15 @@ it("verifies the OpenAI Events HTTP subscribe, signed delivery, refresh, and uns
   expect(await runDurableObjectAlarm(store)).toBe(false);
   expect(delivered).toHaveLength(1);
 });
+
+it("binds the production alias challenge and metadata to the same origin", async () => {
+  const alias = "https://garmin.lucasarango.space";
+  const bindings: Env = { ...env, PUBLIC_URL: "https://garmin-mcp.aranlucas.workers.dev" };
+  const ctx = createExecutionContext();
+  const path = "/.well-known/oauth-protected-resource/mcp";
+  const response = await worker.fetch(new Request(alias + path), bindings, ctx);
+  expect(await response.json()).toMatchObject({ resource: alias + "/mcp" });
+  const challenge = await worker.fetch(new Request(alias + "/mcp"), bindings, ctx);
+  expect(challenge.headers.get("WWW-Authenticate")).toContain(alias + path);
+  await waitOnExecutionContext(ctx);
+});
