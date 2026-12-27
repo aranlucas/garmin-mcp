@@ -5,7 +5,14 @@ import { createMcpHonoApp } from "@modelcontextprotocol/hono";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Hono } from "hono";
 import { jsxRenderer } from "hono/jsx-renderer";
-import { authenticate, garminLink, GARMIN_SCOPE, type AppBindings, type GarminLink } from "./auth";
+import {
+  resourceOrigin,
+  authenticate,
+  garminLink,
+  GARMIN_SCOPE,
+  type AppBindings,
+  type GarminLink,
+} from "./auth";
 import { receivePush, purgeUser } from "./push/handler";
 import { userStore } from "./push/store";
 import { createServer } from "./mcp";
@@ -49,10 +56,10 @@ site.get("/icon.png", (c) =>
 
 site.get("/health", (c) => c.json({ status: "ok", service: "garmin-mcp" }));
 
-type MetadataContext = { env: Env };
+type MetadataContext = { env: Env; req: { raw: Request } };
 
 const metadata = (c: MetadataContext) => ({
-  resource: `${c.env.PUBLIC_URL}/mcp`,
+  resource: `${resourceOrigin(c.req.raw, c.env)}/mcp`,
   authorization_servers: [c.env.AUTH_ISSUER],
   resource_name: "Garmin MCP",
   scopes_supported: [GARMIN_SCOPE],
