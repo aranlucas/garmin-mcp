@@ -1,6 +1,12 @@
 # Garmin MCP
 
-A remote Garmin connector for MCP clients. Add it as an HTTP connector with OAuth, sign in to the shared [Auth service](https://auth.aranlucas.workers.dev) and link Garmin; no API key is needed.
+[Setup guide](https://garmin.lucasarango.space/#connect) · [Privacy and data retention](https://garmin.lucasarango.space/privacy)
+
+Ask your assistant about synced activities, sleep and workouts. Add the HTTP connector below to an MCP client, sign in to [Auth](https://auth.lucasarango.space/) and link Garmin. You don’t need an API key.
+
+![A trail runner follows a ridge as an orange route becomes a pulse trace.](docs/images/training.jpg)
+
+Use the endpoint advertised by the connector’s [OAuth metadata](https://garmin.lucasarango.space/.well-known/oauth-protected-resource/mcp).
 
 ```text
 https://garmin-mcp.aranlucas.workers.dev/mcp
@@ -9,7 +15,7 @@ https://garmin-mcp.aranlucas.workers.dev/mcp
 Tools read synced Health and Activity data (including decoded FIT files), manage Training workouts and calendar entries, and delete stored data. Results leave out sample series but name them in `samplesAvailable`; read those with `get_garmin_samples`. Some hosts also show interactive views, and event-capable clients can subscribe to new activities, sleep, body composition and Health Snapshots.
 
 - **No historical backfill.** Data arrives after the user authorizes sharing and syncs their device. Empty results mean no received records, not zero activity.
-- Stored records don't expire. Delete them with `delete_stored_garmin_data`, or disconnect Garmin or withdraw sharing in Garmin. Removing only the MCP client does not stop collection. Read [privacy and AI processing](https://garmin-mcp.aranlucas.workers.dev/privacy) before connecting an assistant.
+- Stored records don't expire. Delete them with `delete_stored_garmin_data`, or disconnect Garmin or withdraw sharing in Garmin. Removing only the MCP client does not stop collection. Read [privacy and AI processing](https://garmin.lucasarango.space/privacy) before connecting an assistant.
 - Workout changes require user approval of details and dates. Do not repeat an ambiguous write automatically. A successful schedule does not confirm watch delivery.
 - `/mcp` answers `409` with `code` `not_connected` or `reauth_required` when the user must link or reconnect Garmin in Auth, and `503` `unavailable` when the link could not be checked: retry later.
 
@@ -29,7 +35,7 @@ pnpm check                  # same checks as CI, with fake credentials
 
 ## Configuration and deployment
 
-[Auth](https://github.com/sidequest-labs/auth) needs `GARMIN_CLIENT_ID`, `GARMIN_CLIENT_SECRET`, `GARMIN_MCP_RESOURCE` and its `GARMIN_BROKER` binding. This Worker needs `AUTH_ISSUER=https://auth.aranlucas.workers.dev/api/auth`, `USER_DATA`, the private `GARMIN_PUSH_TOKEN`, and `GARMIN_GATEWAY_CLIENT_ID` with `GARMIN_GATEWAY_CLIENT_SECRET`.
+The [Auth service](https://auth.lucasarango.space/) needs `GARMIN_CLIENT_ID`, `GARMIN_CLIENT_SECRET`, `GARMIN_MCP_RESOURCE` and its `GARMIN_BROKER` binding. This Worker needs `AUTH_ISSUER=https://auth.aranlucas.workers.dev/api/auth`, `USER_DATA`, the private `GARMIN_PUSH_TOKEN`, and `GARMIN_GATEWAY_CLIENT_ID` with `GARMIN_GATEWAY_CLIENT_SECRET`.
 
 That client ID and secret identify this Worker at Auth's `POST /garmin/gateway/token`; set the same secret in Auth. It is separate from `GARMIN_CLIENT_SECRET` and `GARMIN_PUSH_TOKEN`. If the log event `garmin_credential_unavailable` keeps giving reason 401 or 403, check the secret and the client's grants in Auth.
 

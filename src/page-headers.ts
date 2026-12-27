@@ -5,7 +5,7 @@ export function htmlHeaders(): Headers {
   headers.set("Cache-Control", "no-store");
   headers.set(
     "Content-Security-Policy",
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   );
   headers.set("X-Content-Type-Options", "nosniff");
   // Not no-referrer: browsers then send `Origin: null` on form posts, failing the Origin check.

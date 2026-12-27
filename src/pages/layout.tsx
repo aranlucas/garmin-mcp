@@ -16,6 +16,8 @@ function Document({ title, description, children }: DocumentProps) {
         <meta name="viewport" content="width=device-width,initial-scale=1" />
         {description && <meta name="description" content={description} />}
         <meta name="theme-color" content="#faf9f6" />
+        <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+        <link rel="apple-touch-icon" href="/icon.png" />
         <title>{title} · Garmin MCP</title>
         {/* Only trusted, build-time CSS bypasses escaping. Page content always uses JSX. */}
         <style dangerouslySetInnerHTML={{ __html: siteStyles }} />
