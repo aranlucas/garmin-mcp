@@ -285,6 +285,46 @@ it("replays an activity route with linked charts and laps", async () => {
   expect(host.externalRequests).toEqual([]);
 });
 
+it("uses Garmin's decimal pace for the activity summary and speed chart when speed is missing", async () => {
+  const data = {
+    activityId: "123",
+    summary: { averagePaceInMinutesPerKilometer: 5.5 },
+    fit: { messages: { recordMesgs: recordMesgs.slice(0, 2) } },
+  };
+
+  const host = await openApp({
+    view: "activity",
+    input: { activityId: data.activityId },
+    result: envelope(withoutSamples(data)),
+    tools: () => envelope(data),
+  });
+
+  await expect.poll(() => host.frame.getByText("avg 10.9", { exact: true }).count()).toBe(1);
+  expect(await host.frame.getByLabel("Activity summary").textContent()).toContain("5:30 /km");
+  expect(host.errors).toEqual([]);
+  expect(host.externalRequests).toEqual([]);
+});
+
+it.each([
+  { minutes: 5.5, speed: 4, expected: "4:10 /km" },
+  { minutes: 5.5, speed: 0, expected: "—" },
+  { minutes: 0, speed: null, expected: "—" },
+  { minutes: -1, speed: null, expected: "—" },
+])("shows $expected for $minutes min/km and $speed m/s", async ({ minutes, speed, expected }) => {
+  const host = await openApp({
+    view: "activity",
+    input: { activityId: "123" },
+    result: envelope({
+      activityId: "123",
+      summary: { averagePaceInMinutesPerKilometer: minutes, averageSpeedInMetersPerSecond: speed },
+    }),
+  });
+
+  await expect
+    .poll(() => host.frame.getByLabel("Activity summary").textContent())
+    .toContain(`Avg pace${expected}`);
+});
+
 it("keeps the totals on screen when chart data cannot be loaded", async () => {
   const host = await openApp({
     view: "activity",

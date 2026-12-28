@@ -414,7 +414,14 @@ function activityStats(data: ActivityData) {
   const s = data.summary;
   const distance = s?.distanceInMeters ?? session?.totalDistance;
   const duration = s?.durationInSeconds ?? session?.totalTimerTime;
-  const speed = s?.averageSpeedInMetersPerSecond ?? session?.enhancedAvgSpeed ?? session?.avgSpeed;
+  const minutesPerKm = s?.averagePaceInMinutesPerKilometer;
+
+  const speed =
+    s?.averageSpeedInMetersPerSecond ??
+    session?.enhancedAvgSpeed ??
+    session?.avgSpeed ??
+    (minutesPerKm ? 1000 / (minutesPerKm * 60) : null);
+
   const avgHeartRate = s?.averageHeartRateInBeatsPerMinute ?? session?.avgHeartRate;
   const maxHeartRate = s?.maxHeartRateInBeatsPerMinute ?? session?.maxHeartRate;
   const ascent = s?.totalElevationGainInMeters ?? session?.totalAscent;
