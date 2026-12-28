@@ -69,6 +69,7 @@ const summary = z.looseObject({
   averageHeartRateInBeatsPerMinute: opt,
   maxHeartRateInBeatsPerMinute: opt,
   averageSpeedInMetersPerSecond: opt,
+  averagePaceInMinutesPerKilometer: num.positive().nullish().catch(null),
   activeKilocalories: opt,
   totalElevationGainInMeters: opt,
   startTimeInSeconds: opt,
