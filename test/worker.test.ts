@@ -403,7 +403,7 @@ it.each([
   { name: "Garmin audience and scope", fields: {}, status: 200 },
   {
     name: "another Auth resource's audience",
-    fields: { aud: "https://auth.aranlucas.workers.dev" },
+    fields: { aud: "https://auth.lucasarango.space" },
     status: 401,
   },
   { name: "missing Garmin scope", fields: { scope: "email" }, status: 403 },

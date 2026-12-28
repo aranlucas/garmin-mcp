@@ -35,7 +35,7 @@ pnpm check                  # same checks as CI, with fake credentials
 
 ## Configuration and deployment
 
-The [Auth service](https://auth.lucasarango.space/) needs `GARMIN_CLIENT_ID`, `GARMIN_CLIENT_SECRET`, `GARMIN_MCP_RESOURCE` and its `GARMIN_BROKER` binding. This Worker needs `AUTH_ISSUER=https://auth.aranlucas.workers.dev/api/auth`, `USER_DATA`, the private `GARMIN_PUSH_TOKEN`, and `GARMIN_GATEWAY_CLIENT_ID` with `GARMIN_GATEWAY_CLIENT_SECRET`.
+The [Auth service](https://auth.lucasarango.space/) needs `GARMIN_CLIENT_ID`, `GARMIN_CLIENT_SECRET`, `GARMIN_MCP_RESOURCE` and its `GARMIN_BROKER` binding. This Worker needs `AUTH_ISSUER=https://auth.lucasarango.space/api/auth`, `USER_DATA`, the private `GARMIN_PUSH_TOKEN`, and `GARMIN_GATEWAY_CLIENT_ID` with `GARMIN_GATEWAY_CLIENT_SECRET`.
 
 That client ID and secret identify this Worker at Auth's `POST /garmin/gateway/token`; set the same secret in Auth. It is separate from `GARMIN_CLIENT_SECRET` and `GARMIN_PUSH_TOKEN`. If the log event `garmin_credential_unavailable` keeps giving reason 401 or 403, check the secret and the client's grants in Auth.
 

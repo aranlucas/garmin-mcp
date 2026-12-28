@@ -4,7 +4,7 @@ import { liveAuthClient } from "./auth-client";
 
 const base = process.env.SMOKE_BASE_URL ?? "https://garmin-mcp.aranlucas.workers.dev";
 
-const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+const issuer = "https://auth.lucasarango.space/api/auth";
 
 const metadataSchema = z.object({
   issuer: z.literal(issuer),

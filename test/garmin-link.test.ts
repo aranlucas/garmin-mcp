@@ -24,7 +24,7 @@ it("asks Auth for one user's token with this Worker's own client credentials", a
   expect(fetcher).toHaveBeenCalledOnce();
   const [[input, init] = []] = fetcher.mock.calls;
   expect(input && requestUrl(input)).toBe(
-    "https://auth.aranlucas.workers.dev/api/auth/garmin/gateway/token",
+    "https://auth.lucasarango.space/api/auth/garmin/gateway/token",
   );
   expect(init).toMatchObject({
     method: "POST",

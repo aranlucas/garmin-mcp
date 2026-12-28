@@ -24,7 +24,7 @@ export default defineConfig(({ mode }) => ({
           ? "http://localhost:5173"
           : "https://garmin-mcp.aranlucas.workers.dev",
       ),
-      AUTH_ISSUER: bindings.text("https://auth.aranlucas.workers.dev/api/auth"),
+      AUTH_ISSUER: bindings.text("https://auth.lucasarango.space/api/auth"),
       // This Worker's machine client in Auth; the secret is separate from GARMIN_PUSH_TOKEN.
       GARMIN_GATEWAY_CLIENT_ID: bindings.text("garmin-gateway"),
       GARMIN_GATEWAY_CLIENT_SECRET: bindings.secret(),

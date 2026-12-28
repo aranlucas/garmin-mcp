@@ -11,7 +11,7 @@ import { required } from "./support";
 // The private file stays outside the repository; only read-only Garmin tools are invoked.
 const sessionSchema = z.object({
   base: z.literal("https://garmin-mcp.aranlucas.workers.dev"),
-  issuer: z.literal("https://auth.aranlucas.workers.dev/api/auth"),
+  issuer: z.literal("https://auth.lucasarango.space/api/auth"),
   clientId: z.string().min(1),
   clientSecret: z.string().min(1),
   subjectToken: z.string().min(1),

@@ -101,7 +101,7 @@ export function PrivacyPage() {
               </p>
               <p>
                 To stop collection and withdraw consent, disconnect Garmin in{" "}
-                <a href="https://auth.aranlucas.workers.dev/account">Auth connected accounts</a> or
+                <a href="https://auth.lucasarango.space/account">Auth connected accounts</a> or
                 remove this app in Garmin Connect. Auth disconnect revokes the Garmin registration
                 and deletes retained summaries. Garmin deregistration notifications also delete
                 retained summaries and block late delivery retries.

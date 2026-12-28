@@ -118,7 +118,7 @@ export function HomePage({ publicUrl }: HomePageProps) {
                 <p>
                   Use your existing Auth account, then link Garmin on Garmin’s permission screen.
                 </p>
-                <a href="https://auth.aranlucas.workers.dev/account">
+                <a href="https://auth.lucasarango.space/account">
                   Manage connected accounts <span aria-hidden="true">↗</span>
                 </a>
               </li>
