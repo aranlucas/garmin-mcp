@@ -18,7 +18,7 @@ import {
   type SamplePoint,
 } from "./samples";
 import { calendarDate } from "./tool-input";
-import { readFailure, storedJson, toolError, toolResult, type StoredRecord } from "./tool-result";
+import { readError, readOnly, storedJson, toolResult, type StoredRecord } from "./tool-result";
 import type { TrainingClient } from "./training/client";
 
 const MAX_MESSAGES = 100;
@@ -28,6 +28,12 @@ const DAY_RECORDS = 100;
 const ONE_SOURCE = "Pass exactly one of date or activityId.";
 
 const source = { date: calendarDate.optional(), activityId: garminActivityId.optional() };
+
+type SampleSource = { date?: string | undefined; activityId?: string | undefined };
+
+function hasOneSource({ date, activityId }: SampleSource): boolean {
+  return (date === undefined) !== (activityId === undefined);
+}
 
 const samplesInput = z
   .strictObject({
@@ -55,28 +61,15 @@ const samplesInput = z
       .default(0)
       .describe("First message to return, for FIT message groups such as hrvMesgs only."),
   })
-  .refine(({ date, activityId }) => (date === undefined) !== (activityId === undefined), {
-    message: ONE_SOURCE,
-  });
+  .refine(hasOneSource, ONE_SOURCE);
 
-const viewInput = z
-  .strictObject(source)
-  .refine(({ date, activityId }) => (date === undefined) !== (activityId === undefined), {
-    message: ONE_SOURCE,
-  });
+const viewInput = z.strictObject(source).refine(hasOneSource, ONE_SOURCE);
 
 type SamplesInput = z.infer<typeof samplesInput>;
 
 type SampleSeries = StoredRecord & { metric: string };
 
 type SampleAccess = { client: TrainingClient; activity: ActivityAccess };
-
-const readOnly = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: true,
-};
 
 function series(metric: string, points: readonly SamplePoint[], input: SamplesInput): SampleSeries {
   const end = input.endSeconds ?? Infinity;
@@ -212,7 +205,7 @@ export function registerSampleTools(server: McpServer, access: SampleAccess) {
 
         return toolResult({ source: "Garmin Connect", data });
       } catch (error) {
-        return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
+        return readError(error);
       }
     },
   );
@@ -248,7 +241,7 @@ export function registerSampleTools(server: McpServer, access: SampleAccess) {
           content: [{ type: "text" as const, text: "Complete data for the interactive view." }],
         };
       } catch (error) {
-        return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
+        return readError(error);
       }
     },
   );
