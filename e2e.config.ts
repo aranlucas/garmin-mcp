@@ -7,11 +7,11 @@ export default {
     {
       engine: web(),
       app: {
-        url: "http://127.0.0.1:4173",
-        readyUrl: "http://127.0.0.1:4173/e2e/host.html",
+        url: "http://127.0.0.1:0",
+        readyUrl: "http://127.0.0.1:{port}/e2e/host.html",
         command: {
           executable: "pnpm",
-          args: ["exec", "vite", "--config", "e2e/vite.config.ts"],
+          args: ["exec", "vite", "--config", "e2e/vite.config.ts", "--port", "{port}"],
           // Startup and transform errors from the fixture server, uploaded with the e2e evidence.
           log: ".e2e/logs/vite.log",
         },
