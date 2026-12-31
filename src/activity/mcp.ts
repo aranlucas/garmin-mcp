@@ -2,8 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GarminUserData } from "../push/store";
 import { decodeClaimedActivityFile, garminActivityId } from "./files";
-import { GarminError } from "../garmin-error";
-import { readFailure, storedJson, toolError, toolResult, type StoredRecord } from "../tool-result";
+import { readError, readOnly, storedJson, toolResult, type StoredRecord } from "../tool-result";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import { overview, SAMPLES_ELSEWHERE } from "../samples";
 import { appMeta } from "../mcp-apps/resources";
@@ -79,12 +78,7 @@ export function registerActivityTools(server: McpServer, access: ActivityAccess)
         "Get a stored Garmin activity by activityId from list_garmin_summaries, including its summary, JSON details, and the SDK-decoded FIT messages other than sample series. Includes sessions, laps, events, device metadata, developer fields, and strength sets when recorded. Uses cached FIT data or downloads a pending received file. Garmin file links expire after 24 hours. Missing data means unavailable, not no activity. Does not fetch historical activities. Source: Garmin Connect." +
         SAMPLES_ELSEWHERE,
       inputSchema: z.strictObject({ activityId: garminActivityId }),
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
+      annotations: readOnly,
     },
     async ({ activityId }, ctx) => {
       try {
@@ -92,7 +86,7 @@ export function registerActivityTools(server: McpServer, access: ActivityAccess)
 
         return toolResult({ source: "Garmin Connect", data: data && overview(data) });
       } catch (error) {
-        return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
+        return readError(error);
       }
     },
   );

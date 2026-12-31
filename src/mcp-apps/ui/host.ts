@@ -159,5 +159,3 @@ export function shareWithModel(app: App | null, text: string): void {
 
   app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => {});
 }
-
-export { ChartsStatus, Status } from "./status";

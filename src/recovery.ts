@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { calendarDate, DATE_RANGE_MESSAGE, isBoundedDateRange } from "./tool-input";
+import { calendarDate, calendarDates, DATE_RANGE_MESSAGE, isBoundedDateRange } from "./tool-input";
 import type { GarminUserData, RecoveryRow } from "./push/store";
 
 export const recoveryInput = z
@@ -26,17 +26,6 @@ function timeAsleep(row: RecoveryRow): number | null {
   const period = measurement.parse(row.sleep_period);
 
   return period === null ? null : measurement.parse(period - awakeSeconds.parse(row.awake));
-}
-
-function calendarDates(startDate: string, endDate: string): string[] {
-  const dates: string[] = [];
-
-  // Calendar labels only: UTC arithmetic cannot skip or repeat a day at a clock change.
-  for (let day = Date.parse(startDate); day <= Date.parse(endDate); day += 86_400_000) {
-    dates.push(new Date(day).toISOString().slice(0, 10));
-  }
-
-  return dates;
 }
 
 /** Received sleep, overnight HRV and resting heart rate, one row for every date in the range. */

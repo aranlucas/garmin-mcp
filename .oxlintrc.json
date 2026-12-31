@@ -7,29 +7,7 @@
   "options": {
     "typeAware": true
   },
-  "ignorePatterns": [
-    "**/node_modules/**",
-    "**/dist/**",
-    "**/build/**",
-    "**/coverage/**",
-    "**/.next/**",
-    "**/.expo/**",
-    "**/.vercel/**",
-    "**/.agent/**",
-    "**/.agents/**",
-    "**/.claude/**",
-    "**/.codex/**",
-    "**/.continue/**",
-    "**/.cursor/**",
-    "**/.gemini/**",
-    "**/.opencode/**",
-    "**/.pi/**",
-    "**/.roo/**",
-    "**/.windsurf/**",
-    "**/.cloudflare/**",
-    "**/.wrangler/**",
-    "src/garmin-api/**"
-  ],
+  "ignorePatterns": ["src/garmin-api/**"],
   "env": {
     "worker": true
   }

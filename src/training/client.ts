@@ -9,7 +9,7 @@ import * as user from "../garmin-api/user/sdk.gen";
 import { client as userApi } from "../garmin-api/user/client.gen";
 import type { WorkoutInput, ScheduleInput } from "./schemas";
 
-export const TRAINING_BASE = "https://apis.garmin.com";
+const TRAINING_BASE = "https://apis.garmin.com";
 
 export { TrainingError };
 

@@ -1,7 +1,6 @@
 import type { PropsWithChildren } from "hono/jsx";
 import siteStyles from "../site.css?raw";
 import { Icon } from "./icon";
-import { garminFaqUrl } from "./links";
 
 type DocumentProps = PropsWithChildren<{
   title: string;
@@ -86,7 +85,11 @@ export function SiteLayout({ kind, children }: SiteLayoutProps) {
           <a href={isPrivacy ? "/#connect" : "/privacy"}>
             {isPrivacy ? "Back to setup" : "Privacy"}
           </a>
-          <a href={garminFaqUrl} target="_blank" rel="noopener noreferrer">
+          <a
+            href="https://developer.garmin.com/gc-developer-program/overview/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
             Garmin API FAQ <span aria-hidden="true">↗</span>
             <span class="sr-only"> (opens in a new tab)</span>
           </a>

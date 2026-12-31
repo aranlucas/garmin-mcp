@@ -11,7 +11,14 @@ import { garminActivityId } from "./activity/files";
 import { dayInput, dayOverview, getGarminDay } from "./day";
 import { weekInput, getGarminWeek } from "./week";
 import { GarminError } from "./garmin-error";
-import { readFailure, storedJson, toolError, toolResult, type StoredRecord } from "./tool-result";
+import {
+  readError,
+  readOnly,
+  storedJson,
+  toolError,
+  toolResult,
+  type StoredRecord,
+} from "./tool-result";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import { overview, SAMPLES_ELSEWHERE } from "./samples";
 import { registerSampleTools } from "./sample-tools";
@@ -112,12 +119,7 @@ export function createServer(
         "Gather one calendar day's stored Garmin data across all Health/Activity categories. Health sections include received summaries without sample series; activity sections contain summaryId/activityId references for get_garmin_summary or get_garmin_activity, without samples or FIT downloads. Uses Garmin's calendarDate, otherwise the device-offset local start date. Each section reports available, not_received, or permission_denied, with receipt timestamps and hasMore/nextOffset. Continue a section with list_garmin_summaries using its type, this date for both startDate/endDate, and nextOffset. Missing data does not mean zero. No historical fetch, recovery score, or inferred measurements. Source: Garmin Connect." +
         SAMPLES_ELSEWHERE,
       inputSchema: dayInput,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
+      annotations: readOnly,
     },
     async (input, ctx) => {
       try {
@@ -125,7 +127,7 @@ export function createServer(
 
         return result(dayOverview(await getGarminDay(store, input, permissions)));
       } catch (error) {
-        return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
+        return readError(error);
       }
     },
   );
@@ -137,12 +139,7 @@ export function createServer(
       description:
         "Review seven consecutive calendar dates of stored Garmin data starting at startDate. coverage counts received records for every Health/Activity category on each date, or reports permission_denied without counts. evidence cites dailies, sleeps and activities by date, summaryId and receivedAt (activities also activityId) with Garmin's top-level measurement fields; nested values are omitted, so use get_garmin_day, get_garmin_summary or get_garmin_activity for them, and get_garmin_samples for time series. missingDates lists dates with no received daily summary; complete is true only when no date is missing and no category is denied. Missing data does not mean zero or inactivity. Continue an evidence section with list_garmin_summaries using its type, this week's startDate/endDate, and nextOffset. No historical fetch, score, or inferred measurement. Source: Garmin Connect.",
       inputSchema: weekInput,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
+      annotations: readOnly,
     },
     async (input, ctx) => {
       try {
@@ -150,7 +147,7 @@ export function createServer(
 
         return result(await getGarminWeek(store, input, permissions));
       } catch (error) {
-        return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
+        return readError(error);
       }
     },
   );
@@ -162,12 +159,7 @@ export function createServer(
         "Read received overnight sleep, overnight HRV and resting heart rate for a date range of at most 31 days, one row per calendar date. sleepSeconds is time asleep in the longest sleep episode (naps are not added); hrvMs is Garmin's last-night average in milliseconds; restingHeartRate is beats per minute. Sleep and HRV carry the date the user woke up. null means not received, never zero. availability is available, not_received, or permission_denied. No recovery score, advice, or inferred values. Source: Garmin Connect.",
       title: "Review Garmin recovery",
       inputSchema: recoveryInput,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
+      annotations: readOnly,
     },
     async (input, ctx) => {
       try {
@@ -175,15 +167,9 @@ export function createServer(
 
         return result(await getGarminRecovery(store, input, permissions));
       } catch {
-        return {
-          isError: true,
-          content: [
-            {
-              type: "text",
-              text: "Garmin recovery data is unavailable. Check your connection and permissions in Auth and try again.",
-            },
-          ],
-        };
+        return toolError(
+          "Garmin recovery data is unavailable. Check your connection and permissions in Auth and try again.",
+        );
       }
     },
   );
@@ -196,12 +182,7 @@ export function createServer(
         "Read stored Garmin Health/Activity push summaries for a date range of at most 31 days, with pagination. dailies includes steps/heart rate; sleeps, hrv, bodyComps, stressDetails and other summary types use Garmin's official push model. Empty results mean no received records, not zero activity. Source: Garmin Connect." +
         SAMPLES_ELSEWHERE,
       inputSchema: listSummariesInput,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
+      annotations: readOnly,
     },
     async (input, ctx) => {
       try {
@@ -223,7 +204,7 @@ export function createServer(
           })),
         });
       } catch (error) {
-        return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
+        return readError(error);
       }
     },
   );
@@ -238,12 +219,7 @@ export function createServer(
         type: summaryType,
         summaryId: z.string().min(1).max(255),
       }),
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
+      annotations: readOnly,
     },
     async (input, ctx) => {
       try {
@@ -261,7 +237,7 @@ export function createServer(
 
         return result(data && overview(data));
       } catch (error) {
-        return toolError(readFailure(error instanceof GarminError ? error.status : undefined));
+        return readError(error);
       }
     },
   );

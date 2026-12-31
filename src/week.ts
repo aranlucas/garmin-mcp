@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { calendarDate } from "./tool-input";
+import { calendarDate, calendarDates, DAY_MS } from "./tool-input";
+import type { StoredRecord } from "./tool-result";
 import { summaryType, summaryPermission, type SummaryType } from "./push/schemas";
 import type { GarminUserData } from "./push/store";
 import { garminActivityId } from "./activity/files";
@@ -14,53 +15,30 @@ export const weekInput = z.strictObject({
   limitPerType: z.number().int().min(1).max(100).default(50),
 });
 
-const availability = z.enum(["available", "not_received", "permission_denied"]);
-
-const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
-
 const storedSummary = z.looseObject({ summaryId: z.string().min(1).max(255) });
 
-const evidenceRecord = z.object({
-  date: calendarDate,
-  summaryId: z.string(),
-  receivedAt: z.iso.datetime(),
-  fields: z.record(z.string(), scalar),
-});
+type Availability = "available" | "not_received" | "permission_denied";
 
-const activityRecord = evidenceRecord.extend({ activityId: garminActivityId.nullable() });
+type CoverageCell = {
+  availability: Availability;
+  /** Withheld categories reveal nothing about stored records, not even counts. */
+  counts: Record<string, number> | null;
+};
 
-const evidenceSection = z.object({
-  availability,
-  // Activity records are tried first so a union match never strips their activityId.
-  records: z.array(z.union([activityRecord, evidenceRecord])),
-  hasMore: z.boolean(),
-  nextOffset: z.number().int().nonnegative().nullable(),
-});
+type EvidenceRecord = {
+  date: string;
+  summaryId: string;
+  receivedAt: string;
+  fields: StoredRecord;
+  activityId?: string | null;
+};
 
-const coverageCell = z.object({
-  availability,
-  // Withheld categories reveal nothing about stored records, not even counts.
-  counts: z.record(calendarDate, z.number().int().nonnegative()).nullable(),
-});
-
-const weekData = z.object({
-  startDate: calendarDate,
-  endDate: calendarDate,
-  dates: z.array(calendarDate).length(WEEK_DAYS),
-  complete: z.boolean(),
-  missingDates: z.array(calendarDate),
-  unavailableCategories: z.array(summaryType),
-  coverage: z.record(summaryType, coverageCell),
-  evidence: z.object({
-    dailies: evidenceSection,
-    sleeps: evidenceSection,
-    activities: evidenceSection,
-  }),
-});
-
-type CoverageCell = z.infer<typeof coverageCell>;
-
-type EvidenceSection = z.infer<typeof evidenceSection>;
+type EvidenceSection = {
+  availability: Availability;
+  records: EvidenceRecord[];
+  hasMore: boolean;
+  nextOffset: number | null;
+};
 
 type CoverageEntry = readonly [SummaryType, CoverageCell];
 
@@ -73,23 +51,10 @@ const denied: EvidenceSection = {
   nextOffset: null,
 };
 
-/** The seven consecutive calendar dates beginning at `startDate`. */
-export function weekDates(startDate: string): string[] {
-  const start = Date.parse(`${startDate}T00:00:00Z`);
-
-  return Array.from({ length: WEEK_DAYS }, (_, day) =>
-    new Date(start + day * 86_400_000).toISOString().slice(0, 10),
-  );
-}
-
 /** Top-level measurements only: sample arrays and nested structures stay behind their source reads. */
 function scalarFields(summary: z.infer<typeof storedSummary>) {
   return Object.fromEntries(
-    Object.entries(summary).flatMap(([key, value]) => {
-      const parsed = scalar.safeParse(value);
-
-      return parsed.success ? [[key, parsed.data] as const] : [];
-    }),
+    Object.entries(summary).filter(([, value]) => !(value instanceof Object)),
   );
 }
 
@@ -98,9 +63,13 @@ export async function getGarminWeek(
   input: z.infer<typeof weekInput>,
   permissions: string[],
 ) {
-  const dates = weekDates(input.startDate);
-  const startDate = dates[0] ?? input.startDate;
-  const endDate = dates.at(-1) ?? input.startDate;
+  const { startDate } = input;
+
+  const endDate = new Date(Date.parse(startDate) + (WEEK_DAYS - 1) * DAY_MS)
+    .toISOString()
+    .slice(0, 10);
+
+  const dates = calendarDates(startDate, endDate);
   const { revoked, counts } = await store.coverage(summaryType.options, startDate, endDate);
 
   const allowed = (type: SummaryType) => !revoked && permissions.includes(summaryPermission(type));
@@ -164,7 +133,7 @@ export async function getGarminWeek(
   const missingDates = dates.filter((date) => !dailies?.[date]);
   const unavailableCategories = summaryType.options.filter((type) => !allowed(type));
 
-  return weekData.parse({
+  return {
     startDate,
     endDate,
     dates,
@@ -173,5 +142,5 @@ export async function getGarminWeek(
     unavailableCategories,
     coverage: Object.fromEntries(coverage),
     evidence: Object.fromEntries(evidence),
-  });
+  };
 }

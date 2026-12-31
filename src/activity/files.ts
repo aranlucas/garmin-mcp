@@ -76,11 +76,9 @@ async function fetchActivityFile(
   }
 
   const bytes = await readBounded(response, MAX_FIT_BYTES);
-  const decoded = decodeActivityFile(bytes);
 
   return {
-    ...decoded,
-    source: "Garmin Activity API FIT file",
+    ...decodeActivityFile(bytes),
     provenance:
       "All SDK-decoded FIT activity messages and fields, associated by Garmin's activityFiles activityId.",
   };

@@ -16,9 +16,18 @@ import {
 import { receivePush, purgeUser } from "./push/handler";
 import { userStore } from "./push/store";
 import { createServer } from "./mcp";
-import { htmlHeaders } from "./page-headers";
 import { HomePage } from "./pages/home";
 import { PrivacyPage } from "./pages/privacy";
+
+const htmlHeaders = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Cache-Control": "no-store",
+  "Content-Security-Policy":
+    "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  "X-Content-Type-Options": "nosniff",
+  // Not no-referrer: browsers then send `Origin: null` on form posts, failing the Origin check.
+  "Referrer-Policy": "same-origin",
+};
 
 // Pages, metadata, disconnect and /mcp. The adapter parses JSON bodies up to 4 MiB for these routes.
 const site = createMcpHonoApp({
@@ -30,7 +39,7 @@ site.use("*", async (c, next) => {
   await next();
 
   if (c.res.headers.get("Content-Type")?.startsWith("text/html")) {
-    for (const [name, value] of htmlHeaders()) {
+    for (const [name, value] of Object.entries(htmlHeaders)) {
       c.header(name, value);
     }
   }

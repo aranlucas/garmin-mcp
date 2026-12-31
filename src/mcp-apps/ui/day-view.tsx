@@ -1,12 +1,14 @@
 /** @jsxImportSource react */
 import { useRef, useState } from "react";
 import { z } from "zod";
-import { activityData, ActivityPanel, activityTitle, type ActivityData } from "./activity-view";
+import { activityData, activityTitle, type ActivityData } from "./activity-data";
+import { ActivityPanel } from "./activity-panel";
 import { GoalRings, LineChart, SegmentedBar, Stat, type Badge, type Point } from "./chart";
 import {
   count,
   hoursMinutes,
   longDate,
+  present,
   today,
   shiftDate,
   timeOfDay,
@@ -14,18 +16,17 @@ import {
   type Measure,
 } from "./format";
 import {
-  ChartsStatus,
   chartState,
   loadViewData,
   readResult,
   shareWithModel,
-  Status,
   useHost,
   useViewData,
   type Charts,
   type Loaded,
   type ViewProps,
 } from "./host";
+import { ChartsStatus, Status } from "./status";
 
 const num = z.number().finite();
 const opt = num.nullish().catch(null);
@@ -83,10 +84,6 @@ const dayData = z.looseObject({
 });
 
 type DayData = z.infer<typeof dayData>;
-
-function present(value: Measure): value is number {
-  return value !== undefined && value !== null;
-}
 
 function minutes(seconds: Measure): string {
   return count(present(seconds) ? seconds / 60 : null);
@@ -295,9 +292,7 @@ function DayPanel({ data, charts, onOpen }: DayPanelProps) {
   const stressLevel =
     present(d?.averageStressLevel) && d.averageStressLevel >= 0 ? d.averageStressLevel : null;
 
-  const heartRange = d
-    ? `${count(d.minHeartRateInBeatsPerMinute)}–${count(d.maxHeartRateInBeatsPerMinute)} bpm`
-    : undefined;
+  const heartRange = `${count(d?.minHeartRateInBeatsPerMinute)}–${count(d?.maxHeartRateInBeatsPerMinute)}`;
 
   return (
     <>
@@ -338,7 +333,7 @@ function DayPanel({ data, charts, onOpen }: DayPanelProps) {
           label="Resting HR"
           value={count(d?.restingHeartRateInBeatsPerMinute)}
           unit="bpm"
-          note={`range ${count(d?.minHeartRateInBeatsPerMinute)}–${count(d?.maxHeartRateInBeatsPerMinute)}`}
+          note={`range ${heartRange}`}
         />
         <Stat
           label="HRV last night"
@@ -368,7 +363,7 @@ function DayPanel({ data, charts, onOpen }: DayPanelProps) {
       <ChartsStatus charts={charts} />
       <LineChart
         label="Heart rate (bpm)"
-        summary={heartRange}
+        summary={d ? `${heartRange} bpm` : undefined}
         points={heartRate}
         formatX={timeOfDay}
         formatY={(v) => count(v)}
