@@ -15,7 +15,6 @@
   --app-border: var(--color-border-primary, light-dark(#dad7cf, #383835));
   --app-ring: var(--color-ring-primary, light-dark(#bd4b29, #ff9c78));
   --app-danger-text: var(--color-text-danger, light-dark(#a3271f, #f4a29b));
-  --app-accent: light-dark(#bd4b29, #ff9c78);
   /* Filled surfaces replace outlined boxes; the hairline only separates rows inside them. */
   --app-surface: var(--color-background-secondary, light-dark(#f4f2ee, #232321));
   --app-surface-raised: var(--color-background-primary, light-dark(#ffffff, #2b2b28));
@@ -26,7 +25,6 @@
   --series-2: light-dark(#eb6834, #d95926);
   --series-3: light-dark(#1baf7a, #199e70);
   --series-4: light-dark(#eda100, #c98500);
-  --track: light-dark(#cde2fb, #1e2c3d);
   /* One-hue sequential ramp, low → high. */
   --seq-1: light-dark(#86b6ef, #184f95);
   --seq-2: light-dark(#5598e7, #256abf);
@@ -84,7 +82,7 @@ input {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Header ---------- */
+/* Header */
 
 .header {
   display: flex;
@@ -137,7 +135,7 @@ th {
   margin: 0;
 }
 
-/* ---------- Controls ---------- */
+/* Controls */
 
 .button {
   border: 1px solid var(--app-border);
@@ -178,7 +176,7 @@ th {
   background: color-mix(in srgb, var(--app-text) 85%, var(--app-bg));
 }
 
-/* ---------- Surfaces ---------- */
+/* Surfaces */
 
 .card {
   background: var(--app-surface);
@@ -273,7 +271,7 @@ th {
   background: color-mix(in srgb, var(--series-4) 18%, transparent);
 }
 
-/* ---------- Goals ---------- */
+/* Goals */
 
 .goals {
   display: flex;
@@ -348,7 +346,7 @@ th {
   }
 }
 
-/* ---------- Charts ---------- */
+/* Charts */
 
 .chart {
   margin: 0;
@@ -470,7 +468,7 @@ th {
   min-width: 3px;
 }
 
-/* ---------- Day ---------- */
+/* Day */
 
 .sleep-headline {
   display: flex;
@@ -513,7 +511,7 @@ th {
   transition: transform 120ms ease;
 }
 
-/* ---------- Activity ---------- */
+/* Activity */
 
 .headline {
   display: grid;
@@ -633,7 +631,7 @@ td.bar-cell {
   background: var(--series-1);
 }
 
-/* ---------- Workout ---------- */
+/* Workout */
 
 .inline-stats {
   display: flex;

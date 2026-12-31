@@ -12,7 +12,8 @@ import {
   words,
   type Measure,
 } from "./format";
-import { readResult, Status, useHost, type ViewProps } from "./host";
+import { readResult, useHost, type ViewProps } from "./host";
+import { Status } from "./status";
 
 const num = z.number().finite();
 const opt = num.nullish().catch(null);

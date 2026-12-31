@@ -5,14 +5,16 @@ export const DASH = "—";
 /** Garmin omits or nulls unmeasured values; both render as missing, never zero. */
 export type Measure = number | null | undefined;
 
+export function present(value: Measure): value is number {
+  return value !== undefined && value !== null;
+}
+
 export function count(value: Measure, digits = 0): string {
-  return value === undefined || value === null
-    ? DASH
-    : value.toLocaleString(undefined, { maximumFractionDigits: digits });
+  return present(value) ? value.toLocaleString(undefined, { maximumFractionDigits: digits }) : DASH;
 }
 
 export function clock(seconds: Measure): string {
-  if (seconds === undefined || seconds === null) {
+  if (!present(seconds)) {
     return DASH;
   }
 
@@ -25,7 +27,7 @@ export function clock(seconds: Measure): string {
 }
 
 export function hoursMinutes(seconds: Measure): string {
-  if (seconds === undefined || seconds === null) {
+  if (!present(seconds)) {
     return DASH;
   }
 
@@ -35,7 +37,7 @@ export function hoursMinutes(seconds: Measure): string {
 }
 
 export function kilometers(meters: Measure): string {
-  return meters === undefined || meters === null ? DASH : `${count(meters / 1000, 2)} km`;
+  return present(meters) ? `${count(meters / 1000, 2)} km` : DASH;
 }
 
 /** Garmin speed and pace targets are meters per second. */
@@ -85,20 +87,7 @@ function pad(value: number): string {
   return String(value).padStart(2, "0");
 }
 
-const dateFormatters = new Map<string | undefined, Intl.DateTimeFormat>();
-
 export function today(timeZone: string | undefined): string {
-  let formatter = dateFormatters.get(timeZone);
-
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-CA", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    });
-    dateFormatters.set(timeZone, formatter);
-  }
-
-  return formatter.format(new Date());
+  // en-CA formats dates as YYYY-MM-DD.
+  return new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date());
 }

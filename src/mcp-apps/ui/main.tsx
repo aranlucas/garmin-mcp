@@ -13,7 +13,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { isAppView, type AppView } from "../views";
-import { ActivityView } from "./activity-view";
+import { ActivityView } from "./activity-panel";
 import { DayView } from "./day-view";
 import { HostProvider, type ToolSession, type ViewProps } from "./host";
 import { WorkoutView } from "./workout-view";

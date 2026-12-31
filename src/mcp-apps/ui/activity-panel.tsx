@@ -9,8 +9,9 @@ import {
   type StrengthSet,
 } from "./activity-data";
 import { LineChart, Stat, type Point } from "./chart";
-import { clock, count, DASH, kilometers, pace, words, type Measure } from "./format";
-import { ChartsStatus, readResult, Status, useViewData, type Charts, type ViewProps } from "./host";
+import { clock, count, DASH, kilometers, pace, present, words, type Measure } from "./format";
+import { readResult, useViewData, type Charts, type ViewProps } from "./host";
+import { ChartsStatus, Status } from "./status";
 
 type Sample = {
   t: number;
@@ -33,10 +34,6 @@ type RouteProps = SampleProps & { children?: ReactNode };
 type PanelProps = { data: ActivityData; charts: Charts };
 
 type Domain = [number, number];
-
-function present(value: Measure): value is number {
-  return value !== undefined && value !== null;
-}
 
 function degrees(semicircles: Measure): Measure {
   return present(semicircles) ? semicircles * SEMICIRCLE_TO_DEGREES : null;

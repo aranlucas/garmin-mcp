@@ -547,69 +547,6 @@ h3 {
   font-size: 16px;
   color: var(--muted);
 }
-.policy-section .callout {
-  background: var(--sand);
-  padding: 22px 24px;
-  border-radius: 5px;
-  color: var(--ink);
-  margin-top: 26px;
-  font-size: 15px;
-}
-.expiry-table {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: left;
-  font-size: 15px;
-}
-.expiry-table th {
-  font-size: 13px;
-  background: var(--sand);
-  font-weight: 600;
-}
-.expiry-table th,
-.expiry-table td {
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--line);
-}
-.expiry-table td {
-  color: var(--muted);
-}
-.disconnect-steps {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  counter-reset: disconnect;
-}
-.disconnect-steps li {
-  position: relative;
-  padding-left: 62px;
-  margin-top: 28px;
-  counter-increment: disconnect;
-}
-.disconnect-steps li::before {
-  content: counter(disconnect);
-  display: grid;
-  place-items: center;
-  position: absolute;
-  left: 0;
-  top: -4px;
-  width: 42px;
-  height: 42px;
-  background: var(--accent);
-  color: var(--paper);
-  border-radius: 50%;
-  font-size: 14px;
-  font-weight: 600;
-}
-.disconnect-steps h3 {
-  font-size: 20px;
-  letter-spacing: -0.02em;
-  line-height: 1.4;
-}
-.disconnect-steps p {
-  margin-top: 5px;
-  font-size: 15px;
-}
 body:has(.privacy-layout) .site-footer {
   border-top: 1px solid var(--line);
 }
@@ -982,28 +919,6 @@ body:has(.privacy-layout) .site-footer {
   }
   .policy-section p {
     font-size: 15px;
-  }
-  .policy-section .callout {
-    padding: 18px;
-    font-size: 14px;
-  }
-  .expiry-table {
-    font-size: 13px;
-  }
-  .expiry-table th,
-  .expiry-table td {
-    padding: 12px 10px;
-  }
-  .disconnect-steps li {
-    padding-left: 48px;
-  }
-  .disconnect-steps li::before {
-    width: 32px;
-    height: 32px;
-    top: 0;
-  }
-  .disconnect-steps h3 {
-    font-size: 18px;
   }
 }
 
