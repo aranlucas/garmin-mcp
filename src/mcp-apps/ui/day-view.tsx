@@ -172,6 +172,11 @@ type SleepSummaryProps = { night: z.infer<typeof sleep> };
 function SleepSummary({ night }: SleepSummaryProps) {
   const score = night.overallSleepScore;
 
+  // Garmin's sleep period includes time awake; the time asleep is what is left.
+  const asleep = present(night.durationInSeconds)
+    ? night.durationInSeconds - (night.awakeDurationInSeconds ?? 0)
+    : null;
+
   return (
     <section className="card section" aria-label="Sleep">
       <div className="section-head">
@@ -186,7 +191,7 @@ function SleepSummary({ night }: SleepSummaryProps) {
         )}
       </div>
       <div className="sleep-headline">
-        <span className="display">{hoursMinutes(night.durationInSeconds)}</span>
+        <span className="display">{hoursMinutes(asleep)}</span>
         <span className="muted">asleep</span>
       </div>
       <SegmentedBar

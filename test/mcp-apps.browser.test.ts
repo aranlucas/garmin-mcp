@@ -221,6 +221,8 @@ it("renders a Garmin day, navigates between days, and opens an activity in place
   await expect.poll(() => frame.getByText("8,432 / 10,000").count()).toBe(1);
   await expect.poll(() => frame.getByText("Heart rate (bpm)").count()).toBe(1);
   await expect.poll(() => frame.getByText("Deep · 1h 30m").count()).toBe(1);
+  // 6h 50m in bed less 20m awake, the same time asleep that get_garmin_recovery reports.
+  expect(await frame.getByLabel("Sleep", { exact: true }).textContent()).toContain("6h 30masleep");
   await expect.poll(() => frame.getByText(/Not received for this day: Pulse Ox/).count()).toBe(1);
   // An unchanged day after "today" stays reachable only by going back.
   await expect.poll(() => frame.getByRole("button", { name: "Next day" }).isDisabled()).toBe(false);
@@ -283,6 +285,67 @@ it("replays an activity route with linked charts and laps", async () => {
 
   expect(host.errors).toEqual([]);
   expect(host.externalRequests).toEqual([]);
+});
+
+it("keeps the charts on the same moment when heart rate was not recorded from the start", async () => {
+  const data = {
+    ...activity,
+    fit: {
+      ...activity.fit,
+      messages: {
+        recordMesgs: recordMesgs.map(({ heartRate, ...rest }, i) =>
+          i < 300 ? rest : { ...rest, heartRate },
+        ),
+      },
+    },
+  };
+
+  const { frame, errors } = await openApp({
+    view: "activity",
+    input: { activityId: "123" },
+    result: envelope(withoutSamples(data)),
+    tools: () => envelope(data),
+  });
+
+  const tooltips = frame.locator(".chart-frame .tooltip");
+  await frame.getByLabel("Replay position").fill("450");
+  await expect.poll(() => frame.locator(".readout").textContent()).toContain("22:30");
+  await expect.poll(() => tooltips.filter({ hasText: "22:30" }).count()).toBe(3);
+
+  // No heart rate was recorded here, so its chart marks nothing rather than a later reading.
+  await frame.getByLabel("Replay position").fill("100");
+  await expect.poll(() => tooltips.filter({ hasText: "5:00" }).count()).toBe(2);
+  expect(await tooltips.count()).toBe(2);
+
+  // Pointing near the end of the heart rate chart must select the end of the activity.
+  const chart = frame.getByRole("img", { name: /^Heart rate/ });
+  await chart.hover({ position: { x: ((await chart.boundingBox())?.width ?? 0) - 12, y: 60 } });
+  await expect.poll(() => frame.locator(".readout").textContent()).toMatch(/Elapsed29:\d\d/);
+  expect(errors).toEqual([]);
+});
+
+it("separates the words of FIT exercise names", async () => {
+  const set = { setType: "active", durationSeconds: 40, repetitions: 8, weightKg: 60 };
+
+  const { frame } = await openApp({
+    view: "activity",
+    input: { activityId: "123" },
+    result: envelope({
+      activityId: "123",
+      summary: { activityName: "Strength" },
+      fit: {
+        availability: "available",
+        sets: [
+          { ...set, index: 0, exercises: [{ name: "barbellBenchPress", category: "benchPress" }] },
+          { ...set, index: 1, exercises: [{ name: null, category: "calfRaise" }] },
+        ],
+      },
+    }),
+  });
+
+  await expect
+    .poll(() => frame.locator("tbody td:nth-child(2)").allTextContents())
+    .toEqual(["Barbell bench press", "Calf raise"]);
 });
 
 it("uses Garmin's decimal pace for the activity summary and speed chart when speed is missing", async () => {

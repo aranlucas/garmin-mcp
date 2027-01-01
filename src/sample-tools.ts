@@ -150,7 +150,7 @@ async function activitySamples(
   const messages = isRecord(activity.fit.messages) ? activity.fit.messages : {};
 
   const recorded = records(messages.recordMesgs);
-  const samples = recorded.length > 0 ? recorded : records(activity.details?.samples);
+  const delivered = records(activity.details?.samples);
 
   const found = [...new Set(input.metrics)].flatMap((metric): SampleSeries[] => {
     const group = records(messages[metric]);
@@ -173,7 +173,9 @@ async function activitySamples(
       ];
     }
 
-    const points = activityPoints(samples, metric);
+    const fitPoints = activityPoints(recorded, metric);
+    // Garmin's JSON samples can hold a metric the FIT file lacks, such as stepsPerMinute.
+    const points = fitPoints.length > 0 ? fitPoints : activityPoints(delivered, metric);
 
     return points.length > 0 ? [series(metric, points, input)] : [];
   });

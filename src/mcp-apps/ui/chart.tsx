@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
-import { DASH, type Measure } from "./format";
+import { DASH, present, type Measure } from "./format";
 
 export type Point = { x: number; y: number };
 
@@ -17,9 +17,9 @@ type LineChartProps = {
   xDomain?: [number, number];
   /** The x values are seconds; ticks land on clock-friendly steps. */
   xSeconds?: boolean;
-  /** Shared hover index, so one chart can drive another view (the activity route marker). */
+  /** Shared hover x value: charts skip missing readings, so their point indexes do not line up. */
   active?: number | null;
-  onActive?: (index: number | null) => void;
+  onActive?: (x: number | null) => void;
 };
 
 const HEIGHT = 150;
@@ -139,15 +139,16 @@ export function LineChart(props: LineChartProps) {
     props.xDomain,
   );
 
-  const shown = props.active ?? hover;
-  const point = shown === null ? undefined : points[shown];
+  const { active } = props;
+  const hovered = hover === null ? undefined : points[hover];
+  const point = present(active) ? points.find((p) => p.x === active) : hovered;
 
   const pick = (event: PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     const svgX = ((event.clientX - box.left) / box.width) * WIDTH;
     const index = nearest(points, x0 + ((svgX - PAD.left) / plotWidth) * (x1 - x0));
     setHover(index);
-    props.onActive?.(index);
+    props.onActive?.(points[index]?.x ?? null);
   };
 
   const leave = () => {

@@ -428,6 +428,57 @@ it("falls back to Garmin's JSON samples when no FIT file arrived", async () => {
   });
 });
 
+it("reads every advertised metric when only Garmin's JSON samples recorded it", async () => {
+  const { client, store, id } = await connect({
+    fileResponse: () => new Response(recordedFitFixture(300)),
+  });
+
+  await store.ingest([
+    {
+      type: "activityDetails",
+      summaryId: "123-detail",
+      date: "2026-10-24",
+      receivedAt: Date.now(),
+      data: JSON.stringify({
+        activityId: 123,
+        samples: [
+          { startTimeInSeconds: 1000, heartRate: 90, stepsPerMinute: 160 },
+          { startTimeInSeconds: 1010, heartRate: 91, stepsPerMinute: 170 },
+        ],
+      }),
+    },
+  ]);
+  await pushFiles(id);
+
+  const overview = await client.callTool({
+    name: "get_garmin_activity",
+    arguments: { activityId: "123" },
+  });
+
+  expect(overview.structuredContent).toHaveProperty(
+    "data.samplesAvailable",
+    expect.arrayContaining(["heartRate", "stepsPerMinute"]),
+  );
+
+  const result = await client.callTool({
+    name: "get_garmin_samples",
+    arguments: { activityId: "123", metrics: ["heartRate", "stepsPerMinute"] },
+  });
+
+  const { series, unavailable } = sampleResult.parse(result.structuredContent).data;
+
+  expect(unavailable).toEqual([]);
+  // The FIT file stays the source of every metric it recorded.
+  expect(series.map(({ metric, recorded }) => [metric, recorded])).toEqual([
+    ["heartRate", 300],
+    ["stepsPerMinute", 2],
+  ]);
+  expect(series[1]?.points).toEqual([
+    [0, 160],
+    [10, 170],
+  ]);
+});
+
 it("pages FIT message groups that have no per-second clock", async () => {
   const encoder = new Encoder();
   const file: FileIdMesg = { type: "activity" };
