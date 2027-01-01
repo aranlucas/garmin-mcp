@@ -77,8 +77,12 @@ export function shiftDate(date: string, days: number): string {
   return parsed.toISOString().slice(0, 10);
 }
 
+/** Readable text for Garmin's UPPER_SNAKE enums and the FIT profile's camelCase names. */
 export function words(value: string): string {
-  const lower = value.replaceAll("_", " ").toLowerCase();
+  const lower = value
+    .replaceAll(/(?<=[a-z\d])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, " ")
+    .replaceAll("_", " ")
+    .toLowerCase();
 
   return lower.charAt(0).toUpperCase() + lower.slice(1);
 }

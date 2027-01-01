@@ -484,8 +484,9 @@ export function ActivityPanel({ data, charts }: PanelProps) {
     formatX: clock,
     xDomain: domain,
     xSeconds: true,
-    active: index,
-    onActive: setIndex,
+    active: index === null ? null : (records[index]?.t ?? null),
+    onActive: (t: number | null) =>
+      setIndex(t === null ? null : records.findIndex((sample) => sample.t === t)),
   };
 
   return (
